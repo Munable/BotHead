@@ -12,7 +12,10 @@ $originalTelemetry=$env:DOTNET_CLI_TELEMETRY_OPTOUT
 $originalLogo=$env:DOTNET_NOLOGO
 
 function Invoke-BotHeadBuild {
-    & $dotnet @args "-p:LabBuild=false"
+    # Keep the executable's product version and embedded symbols independent
+    # of whether this build used a Git checkout or the release source ZIP.
+    & $dotnet @args "-p:LabBuild=false" "-p:IncludeSourceRevisionInInformationalVersion=false" `
+        "-p:EnableSourceControlManagerQueries=false" "-p:EnableSourceLink=false"
     if ($LASTEXITCODE) { throw "dotnet exit $LASTEXITCODE" }
 }
 

@@ -9,6 +9,18 @@
 
 第一步生成 `dist/BotHead.exe`、校验值、启动入口和可选组件安装清单。第二步用白名单生成 Windows 包及源码包，并从 ZIP 逐项回读核对 SHA-256。发布不包含本机配置、云账号、配对密钥、测试结果或外部工具。用 `Get-FileHash -Algorithm SHA256` 比较下载文件。不同 SDK 或构建路径下的二进制哈希可能不同。
 
+## 从 Git 仓库打包
+
+主分支的构建脚本已统一处理 Git 工作目录和源码 ZIP。直接使用上面的命令即可。打包版本采用三段数字。[.NET SDK 会在 Git 工作目录中自动带上提交号](https://learn.microsoft.com/dotnet/core/compatibility/sdk/8.0/source-link)。如果你检出的是原始 `v0.8.2` 标签，请在当前 PowerShell 会话中先运行以下三行，再执行上面的构建和打包命令。通过发布页下载的源码 ZIP 解压到 Git 仓库之外时可以跳过这一步。
+
+```powershell
+$env:IncludeSourceRevisionInInformationalVersion = 'false'
+$env:EnableSourceControlManagerQueries = 'false'
+$env:EnableSourceLink = 'false'
+```
+
+在同一台机器、相同 SDK 和依赖下，从该标签构建的程序、Windows ZIP 和源码 ZIP 已分别与发布附件核对。后续主分支的文档或脚本变更会改变压缩包校验值。
+
 ## 运行测试
 
 在项目根目录下执行。建议使用隔离的 Windows 测试用户。界面测试需要交互桌面，基础回归会使用回环网络、临时目录和模拟输入设备。
