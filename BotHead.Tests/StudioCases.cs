@@ -92,6 +92,10 @@ internal static partial class Tests
             var post = Obj(new { workspace = a.Room, action = "note", kind="avoid", text="失败经验", requestId="test-note1" });
             left.Execute("studio_update",post); left.Execute("studio_update",post);
             Check(StudioBoard.Recent(b).Length == 1 && StudioBoard.Recent(b,1,"失败").Single().By == "Left", "notes deduplicate by request");
+            StudioBoard.Post(b,"decision","新方向",null,"test-note2");
+            Check(StudioBoard.Recent(a).First().Text=="新方向" && StudioBoard.Recent(b).Length==2,"two writers see the latest notes");
+            var reads=await Task.WhenAll(Enumerable.Range(0,4).Select(i=>Task.Run(()=>StudioBoard.Recent(i%2==0?a:b).Length)));
+            Check(reads.All(n=>n==2),"simultaneous short reads preserve note visibility");
             Check(Blocked(()=>right.Execute("studio_update",Obj(new {workspace=Id(),action="push"}))),"wrong workspace is rejected");
             Add(r,"workstation");
             StudioBoard.Announce(b,r.Read(),local,StudioBoard.Apps(true));

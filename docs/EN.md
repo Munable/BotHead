@@ -2,7 +2,9 @@
 
 Keep working in Codex or Antigravity. Check which PC is free, send a separate task to a trusted peer, and bring back just the file or finding you need. The Windows preview has a Chinese interface.
 
-[Download the Windows x64 preview](https://github.com/Munable/BotHead/releases/latest) · [Source and builds](BUILD.md) · [Security](../SECURITY.md) · [MIT](../LICENSE)
+[Download the Windows x64 preview](https://github.com/Munable/BotHead/releases/latest) · [22-second demo](https://github.com/Munable/BotHead/releases/download/v0.8.0/BotHead-0.8-preview.mp4) · [Source and builds](BUILD.md) · [Security](../SECURITY.md) · [MIT](../LICENSE)
+
+Choose the **win-x64.zip** asset. Update both PCs to 0.8.1 for more reliable presence detection on SMB shares.
 
 ![Windows desktop app showing a sample two-PC studio, with simulated usage and credit data](images/overview.png)
 

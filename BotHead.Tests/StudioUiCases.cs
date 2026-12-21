@@ -83,7 +83,10 @@ internal static partial class Tests
                 };
                 string[] tools=["Codex","Antigravity","FFmpeg","ffprobe"];
                 w.ShowStudio(0,local,RoomState.Empty,new() { ["codex"]=new("missing","尚未关联") },tools);
+                var firstNav=Find<Button>(w).First(b=>AutomationProperties.GetName(b)=="资源与额度");
                 Paint("first-run"); Click("资源与额度");
+                Check(ReferenceEquals(firstNav,Find<Button>(w).First(b=>AutomationProperties.GetName(b)=="资源与额度")),
+                    "navigation retains button identity when the page is redrawn");
                 Paint("empty-resources");
                 Click("本机算力，已关闭");
                 Check(vault.Read().Rule(ResourceBook.Stock[0]).Enabled,"toggle writes real local policy");

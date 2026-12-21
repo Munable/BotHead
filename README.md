@@ -4,11 +4,13 @@
 
 在 Codex 或 Antigravity 里说清目标。让另一台 Windows 电脑接一个独立任务，让 NAS 记住双方的进展。需要盯一眼时，打开置顶小屏。
 
-[下载 Windows x64 预览版](https://github.com/Munable/BotHead/releases/latest) · [首次使用](docs/START.md) · [接入资源](docs/RESOURCES.md) · [English](docs/EN.md) · [MIT](LICENSE)
+[下载 Windows x64 预览版](https://github.com/Munable/BotHead/releases/latest) · [22 秒演示视频](https://github.com/Munable/BotHead/releases/download/v0.8.0/BotHead-0.8-preview.mp4) · [首次使用](docs/START.md) · [接入资源](docs/RESOURCES.md) · [English](docs/EN.md) · [MIT](LICENSE)
+
+在发布页选择文件名以 **win-x64.zip** 结尾的包。已有 0.8.0 的用户建议两台电脑一并更新到 0.8.1，解决部分 NAS 上伙伴状态短暂消失的问题。
 
 ![BotHead 工作室的双机状态，使用示例数据](docs/images/overview.png)
 
-上图由 Windows 客户端渲染，使用虚构项目、硬件采样和额度示例。实际可用性取决于你的设置、设备和账号。
+截图和视频使用 Windows 客户端渲染的示例数据。我们在两台 Windows 真机和一台 NAS 上验证了文件往返、冲突保留和远端 FFmpeg 封面回传。[查看实测范围](docs/VERIFY.md)。
 
 ## 可以直接这样问
 

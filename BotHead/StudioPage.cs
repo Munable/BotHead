@@ -208,7 +208,7 @@ internal sealed partial class ResourceWindow
                 || !(room.Editing??[]).SequenceEqual(next.Editing??[]) || !room.Members.Select(m=>(m.Member,m.Load,m.FreeMiB,m.Busy,m.Media,m.MediaTask,m.GPU,m.Alias))
                     .SequenceEqual(next.Members.Select(m=>(m.Member,m.Load,m.FreeMiB,m.Busy,m.Media,m.MediaTask,m.GPU,m.Alias))) || room.Free!=next.Free;
             room=next;
-            if(changed || force)RenderStudio();
+            if(force || changed && page is 0 or 2)RenderStudio();
         }
         finally {tryingRoom=false;}
     }
@@ -216,19 +216,22 @@ internal sealed partial class ResourceWindow
     {
         if(dead)return;
         readings.Clear();
-        navigation.Children.Clear();
+        // Keep the navigation controls alive across background samples so
+        // keyboard focus and an in-progress pointer click survive refreshes.
+        if (navigation.Children.Count>Sections.Length)
+            navigation.Children.RemoveRange(Sections.Length,navigation.Children.Count-Sections.Length);
         for(int i=0;i<Sections.Length;i++)
         {
             var index=i; var item=Sections[index]; bool active=page==i;
             var style=active?"Blue":"Ink";
-            var b=Small(item.Label,()=>Go(index));
+            var b=i<navigation.Children.Count ? (Button)navigation.Children[i] : Small(item.Label,()=>Go(index));
             b.Content=Row(Icon(item.Glyph,16,active?"Blue":"Sub").Space(0,0,11),Text(item.Label,14,style,active));
             b.Background=Brush(active?"AccentSoft":"Back");
             b.HorizontalContentAlignment=HorizontalAlignment.Left;
             b.Padding=new Thickness(12,9,4,9);
             b.Height=43;
             AutomationProperties.SetName(b,item.Label);
-            navigation.Children.Add(b.Space(0,1,0,3));
+            if (i>=navigation.Children.Count) navigation.Children.Add(b.Space(0,1,0,3));
         }
         var count=book.Work.Count(w=>w.Active)+book.Slots.Count(x=>x.Alive);
         if(count>0)
@@ -316,7 +319,7 @@ internal sealed partial class ResourceWindow
         foreach(var peer in room.Members.Take(4))
         {
             rows.Children.Add(Rule().Space(0,17,0,15));
-            rows.Children.Add(ComputerLine(peer.Alias,peer.GPU??"已接入工作区",
+            rows.Children.Add(ComputerLine(peer.Alias,peer.GPU??(peer.StorageMiB==null && !peer.Media?"仅共享在线状态":"已接入工作区"),
                 peer.Load==null ? null : $"GPU {peer.Load}%    可用显存 {MachineMeters.Space(peer.FreeMiB)}",
                 peer.Busy==true || peer.MediaTask!=null,false,peer.Media));
         }

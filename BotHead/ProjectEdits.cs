@@ -13,14 +13,10 @@ internal static class ProjectEdits
     }
     internal static List<EditClaim> Active(StudioFolder f)
     {
-        try
-        {
-            var items=StudioFolder.Read<List<EditClaim>>(PathFor(f),512*1024);
-            Require(items.Count<=96 && items.All(x=>StudioFolder.Allowed(x.File) && StudioFolder.ValidId(x.Member)
-                && x.By.Length<=36 && x.Until<Now+9*3600000L),"请核对工作区占用记录。");
-            return items.Where(x=>x.Until>Now).ToList();
-        }
-        catch(FileNotFoundException){return [];}
+        var items=StudioFolder.Records<EditClaim>(PathFor(f),512*1024);
+        Require(items.Count<=96 && items.All(x=>StudioFolder.Allowed(x.File) && StudioFolder.ValidId(x.Member)
+            && x.By.Length<=36 && x.Until<Now+9*3600000L),"请核对工作区占用记录。");
+        return items.Where(x=>x.Until>Now).ToList();
     }
     internal static object Change(StudioFolder f,string file,string request,bool release,int minutes=45,bool desktop=false)
     {

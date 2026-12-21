@@ -28,7 +28,7 @@ internal static class StudioBoard
         string dest = Path.Combine(room.Hub, "brief.json");
         StudioFolder.Plain(dest);
         using var hold = room.Lock("brief");
-        var notes = File.Exists(dest) ? StudioFolder.Read<List<BriefNote>>(dest, 10 * 1048576) : [];
+        var notes = StudioFolder.Records<BriefNote>(dest, 10 * 1048576);
         var prior = notes.FirstOrDefault(n => n.Request == request);
         if (prior != null)
         {
@@ -44,9 +44,7 @@ internal static class StudioBoard
     internal static BriefNote[] Recent(StudioFolder room, int limit = 6, string? term = null)
     {
         var path = Path.Combine(room.Hub, "brief.json");
-        StudioFolder.Plain(path);
-        if (!File.Exists(path)) return [];
-        var notes = StudioFolder.Read<List<BriefNote>>(path, 10 * 1048576);
+        var notes = StudioFolder.Records<BriefNote>(path, 10 * 1048576);
         return notes.AsEnumerable().Reverse().Where(n => Types.Contains(n.Kind) && n.Text.Length <= 640 &&
             (string.IsNullOrWhiteSpace(term) || n.Text.Contains(term, StringComparison.OrdinalIgnoreCase) ||
                 n.Kind == term || n.Path?.Contains(term, StringComparison.OrdinalIgnoreCase) == true))
@@ -107,7 +105,7 @@ internal static class StudioBoard
                     try
                     {
                         StudioFolder.Plain(file);
-                        p = StudioFolder.Read<MemberPulse>(file, 8192);
+                        p = StudioFolder.Read<MemberPulse>(file, 8192, fresh:true);
                         break;
                     }
                     catch (IOException ex) when (retries > 0 && (ex.HResult & 0xffff) is 2 or 32 or 33 or 87 or 303)

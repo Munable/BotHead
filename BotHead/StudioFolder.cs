@@ -23,14 +23,33 @@ internal sealed record StudioFolder(string Room, string Member, string Alias, st
         Require(!label.Any(c => char.IsControl(c) || c is '\\' or '/' or ':'), "名称不能有换行或路径符号。");
         return label;
     }
-    internal static T Read<T>(string path, int limit = 65536)
+    internal static T Read<T>(string path, int limit = 65536, bool fresh = false)
     {
-        using var file = new FileStream(path, FileMode.Open, FileAccess.Read,
-            FileShare.Read | FileShare.Delete);
-        Require(file.Length is > 0 && file.Length <= limit, "工作区记录超出限制。");
-        var data = new byte[(int)file.Length];
-        file.ReadExactly(data);
+        // Fast-changing SMB metadata may be replaced between polls. Retaining
+        // delete-sharing handles can return the retired inode for many seconds.
+        // Hold any exclusive read only while copying the bounded JSON bytes.
+        byte[] data;
+        using (var file = new FileStream(path, FileMode.Open, FileAccess.Read,
+            fresh ? FileShare.None : FileShare.Read | FileShare.Delete))
+        {
+            Require(file.Length is > 0 && file.Length <= limit, "工作区记录超出限制。");
+            data = new byte[(int)file.Length];
+            file.ReadExactly(data);
+        }
         return JsonSerializer.Deserialize<T>(data, Json) ?? throw new InvalidDataException();
+    }
+    // Notes and edit claims are replaced on every change. Read through an
+    // independent handle, including when the directory cache says "absent".
+    internal static List<T> Records<T>(string path, int limit)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            Plain(path);
+            try { return Read<List<T>>(path,limit,fresh:true); }
+            catch (FileNotFoundException) { return []; }
+            catch (IOException e) when (attempt<3 && (e.HResult & 0xffff) is 32 or 33 or 87 or 303)
+            { Thread.Sleep(24 << attempt); }
+        }
     }
     internal static void Put<T>(string path, T value, bool replace = true) =>
         Atomic(path, JsonSerializer.SerializeToUtf8Bytes(value, Json), replace);
