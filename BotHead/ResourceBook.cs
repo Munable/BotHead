@@ -1,0 +1,229 @@
+namespace BotHead;
+
+// Per-user only. No state from here goes in a peer status packet or the normal
+// activity log. A subscription is not a balance and a balance is not permission.
+internal sealed record ResourceItem(string Key, string Name, string[] Kinds, string Fee, string Channel,
+    int Order, string? Site = null, bool Local = false, bool Custom = false, string? Guidance = null);
+
+internal sealed record Allowance(bool Enabled = false, decimal? Left = null, long AsOf = 0,
+    string Source = "", int? Priority = null, bool Busy = false, string Revision = "");
+
+internal sealed record ResourceSlip(string Id, string Route, string Kind, string Title, string Brief,
+    long Created, string State, string Revision, string? Result = null, long Changed = 0,
+    string? RequestKey = null, decimal? Expected = null, string? SuggestedName = null,
+    decimal? Reported = null, long? PreviousAt = null, decimal? PreviousLeft = null)
+{
+    internal bool Active => State is "review" or "opened";
+    internal bool Suggestion => SuggestedName != null;
+    internal bool Booking => !Suggestion && Reported == null;
+}
+
+internal sealed class ResourceBook
+{
+    public int Format { get; set; } = 1;
+    public int Tier { get; set; } = 5;
+    public bool UltraHidden { get; set; }
+    public Dictionary<string, Allowance> Rules { get; set; } = new();
+    public List<ResourceItem> Added { get; set; } = new();
+    public List<ResourceSlip> Work { get; set; } = new();
+    public long Sequence { get; set; }
+    public StudioFolder? Folder { get; set; }
+    public List<Slot> Slots { get; set; } = new();
+    public Dictionary<string, Reading> Observed { get; set; } = new();
+    public HashSet<string> AutoRead { get; set; } = new();
+    public FlowBinding? Flow { get; set; }
+
+    internal static readonly Dictionary<string, string> Kinds = new()
+    {
+        ["compute"] = "计算", ["image"] = "图片", ["video"] = "视频", ["music"] = "音乐",
+        ["storage"] = "存储", ["code"] = "开发", ["api"] = "API", ["other"] = "其他"
+    };
+    internal static readonly ResourceItem[] Stock = [
+        new("workstation", "本机算力", ["compute"], "使用本机硬件", "本机", 10, Local:true),
+        new("drive-c", "本机磁盘", ["storage"], "本机存储", "本机", 10, Local:true),
+        new("colab", "Colab", ["compute"], "Colab 计算单元", "会员网页", 20, "https://colab.research.google.com/"),
+        new("flow", "Flow", ["image", "video"], "Flow 积分", "会员网页", 10, "https://flow.google.com/"),
+        new("music", "Flow Music", ["music"], "独立音乐积分", "会员网页", 10, "https://flowmusic.app/"),
+        new("drive", "Google Drive", ["storage"], "Google 共享空间", "会员网页", 20, "https://drive.google.com/"),
+        new("agy", "Antigravity", ["code"], "订阅配额，需核对超额设置", "原生应用", 10, "https://antigravity.google/docs/plans/"),
+        new("cloud", "Google Cloud", ["api"], "开发者赠金，超额可能收费", "账单核对", 10, "https://developers.google.com/program/my-benefits")
+    ];
+    internal static bool IsUltra(ResourceItem s) => !s.Local && !s.Custom;
+    internal static string Unit(ResourceItem s) => s.Key switch
+    {
+        "colab" => "CU", "flow" or "music" => "积分", "cloud" => "美元", "drive" => "TB",
+        _ when s.Custom => "单位", _ => ""
+    };
+    internal string Grant(ResourceItem s) => s.Key switch
+    {
+        "colab" => Tier == 5 ? "每月 1,000 CU" : "每月 2,000 CU",
+        "flow" => Tier == 5 ? "每月 10,000 积分" : "每月 25,000 积分",
+        "music" => "每月 30,000 积分",
+        "cloud" => Tier == 5 ? "每月 40 美元" : "每月 100 美元",
+        "drive" => Tier == 5 ? "共享 20 TB" : "共享 30 TB",
+        "agy" => "按模型限额", _ => ""
+    };
+    internal static string Describe(ResourceItem s) => s.Key switch
+    {
+        "colab" => "用云端 CPU 或 GPU 做计算。在 Colab 的资源面板查看可用计算单元。实例分配与每小时消耗以现场为准，用完记得断开并删除自己创建的运行时。",
+        "flow" => "生成、编辑图片和视频。可把一份要求交给 Flow Agent 批量处理。生成前核对使用的模型、次数和扣费来源。",
+        "music" => "生成或改编音乐。到 Flow Music 的账户页查看剩余积分。音乐积分单独计算，不与视频共用。",
+        "cloud" => "只打开开发者权益页。赠金需领取并满足结算条件，使用 API 有额外扣费风险。此入口不会调用 API。",
+        "drive" => "用于选定文件的中转。存储空间由多项 Google 服务共用，容量与计算积分分开记录。不会自动上传文件或同步整个项目。",
+        "agy" => "在原生 Antigravity 中使用开发额度。确认模型、超额开关和 API 密钥设置。网页入口只打开官方套餐说明。",
+        "workstation" => "读本机显卡、内存和处理器负载。瞬时利用率不能证明设备空闲，外部工作可以由你手动标记占用。",
+        "drive-c" => "只读系统盘可用空间，不列出文件，不读取其他盘或网络共享。",
+        _ => s.Guidance ?? "写下它的用途、使用条件和限制。不会执行其中的命令。"
+    };
+    internal IEnumerable<ResourceItem> All => Stock.Concat(Added);
+    internal ResourceItem? Find(string key) => All.FirstOrDefault(s => s.Key == key);
+    internal Allowance Rule(ResourceItem s) => Rules.GetValueOrDefault(s.Key) ?? new();
+    internal bool Enabled(ResourceItem s) => !(UltraHidden && IsUltra(s)) && Rule(s).Enabled;
+    internal int Rank(ResourceItem s) => Rule(s).Priority ?? s.Order;
+    internal bool Occupied(ResourceItem s) => Rule(s).Busy || ResourceSlots.Busy(this, s.Key) ||
+        Work.Any(w => w.Active && w.Booking && w.Route == s.Key);
+    internal static bool Fresh(Allowance a, long at) =>
+        a.Left != null && a.AsOf > 0 && at >= a.AsOf && at - a.AsOf < 24 * 3600_000L;
+
+    internal void Set(ResourceItem entry, Allowance rule)
+    {
+        Require(Find(entry.Key) != null && rule.Priority is null or (>= 1 and <= 99)
+            && rule.Left is null or (>= 0 and <= 1_000_000_000), "请检查资源设置");
+        Require(!rule.Enabled || !IsUltra(entry) || !UltraHidden, "这个订阅已关闭，请先在用户页恢复。");
+        var old = Rule(entry);
+        bool changed = old.Enabled != rule.Enabled || old.Busy != rule.Busy ||
+            old.Priority != rule.Priority;
+        Rules[entry.Key] = rule with { Revision = changed || old.Revision == "" ? Id() : old.Revision };
+        if (changed)
+        {
+            if (!rule.Enabled)
+            {
+                if (entry.Key == "flow") Flow = null;
+                Observed.Remove(entry.Key);
+                AutoRead.Remove(entry.Key);
+            }
+            Invalidate(entry.Key);
+            // Ordering new work must not orphan an accepted job or a receipt.
+            // Never carry over a receipt through disable/re-enable.
+            if (old.Enabled && rule.Enabled)
+                for (int i=0;i<Work.Count;i++)
+                    if (Work[i].Route == entry.Key && Work[i].Revision == old.Revision)
+                        Work[i] = Work[i] with { Revision = Rules[entry.Key].Revision };
+        }
+    }
+    void Invalidate(string key)
+    {
+        for (int i = 0; i < Work.Count; i++)
+            if (Work[i].Route == key && Work[i].State == "review")
+                Work[i] = Work[i] with { State = "expired", Changed = Now };
+        // Already opened work stays on the user's page until reconciled.
+    }
+    internal void SetPlan(int tier, bool hide)
+    {
+        Require(tier is 5 or 20, "请检查套餐");
+        bool switched = Tier != tier;
+        Tier = tier;
+        UltraHidden = hide;
+        Flow = null;
+        foreach (var s in Stock.Where(IsUltra))
+        {
+            Observed.Remove(s.Key);
+            AutoRead.Remove(s.Key);
+            var a = Rule(s);
+            Rules[s.Key] = (switched ? new Allowance(Priority:a.Priority, Busy:a.Busy) : a)
+                with { Enabled = false, Revision = Id() };
+            Invalidate(s.Key);
+        }
+    }
+    internal static string Clean(string value, int limit)
+    {
+        value = value.Trim();
+        Require(value.Length is > 0 && value.Length <= limit && !value.Any(c =>
+            char.IsControl(c) && c != '\n' && c != '\r' || char.GetUnicodeCategory(c) == UnicodeCategory.Format),
+            "请填写有效的文字，检查长度和不可见字符。");
+        return value;
+    }
+    internal ResourceItem Add(string name, string kind, bool local, string? guidance = null)
+    {
+        name = Clean(name, 42);
+        Require(!name.Contains('\n') && !name.Contains('\r') && Kinds.ContainsKey(kind), "请选择用途并填写单行名称");
+        Require(Added.Count < 48 && !All.Any(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase)), "请检查数量或重名");
+        var s = new ResourceItem(Id(), name, [kind], local ? "用户登记 · 本地" : "费用需确认", "手动操作", 50,
+            Local:local, Custom:true, Guidance:string.IsNullOrWhiteSpace(guidance) ? null : Clean(guidance,360));
+        Added.Add(s);
+        return s;
+    }
+    internal void Remove(ResourceItem s)
+    {
+        Require(s.Custom && !Work.Any(w => w.Route == s.Key && w.State == "opened"), "先核对已经开始的任务。");
+        Invalidate(s.Key);
+        Rules.Remove(s.Key);
+        Added.RemoveAll(c => c.Key == s.Key);
+        Work.RemoveAll(w => w.Route == s.Key);
+    }
+}
+
+// The UI and each stdio client have separate lifetimes. Serialize the entire
+// read/modify/write sequence across processes. Never use a stale fallback copy.
+internal sealed class ResourceVault(string root)
+{
+    internal string Root => root;
+    internal string StateDir => Path.Combine(Root, "studio");
+    internal static ResourceVault Local() => new(Home);
+    // A rehearsal has its own in-memory book and no path to a real client.
+    // Preserve the same transaction and rollback semantics as the real book.
+    byte[]? sandbox;
+    readonly Lock sandboxLock = new();
+    internal bool Practice => sandbox != null;
+    internal static ResourceVault Rehearsal()
+    {
+        var book = new ResourceBook();
+        book.Set(book.Find("music")!, new Allowance(true, 860, Now, "演示数据"));
+        return new ResourceVault(Path.Combine(Path.GetTempPath(), "BotHead-Practice-" + Id()))
+            { sandbox = JsonSerializer.SerializeToUtf8Bytes(book, Json) };
+    }
+    readonly string path = Path.Combine(root, "resources-v1.dat");
+    readonly string gate = @"Local\BotHead.Resources." + Convert.ToHexString(SHA256.HashData(Utf(Path.GetFullPath(root).ToUpperInvariant())))[..24];
+    internal ResourceBook Read() => Access(b => b, false);
+    internal void Change(Action<ResourceBook> edit) => Access(b => { edit(b); return true; }, true);
+    internal T Access<T>(Func<ResourceBook, T> work, bool save)
+    {
+        if (Practice)
+        {
+            lock (sandboxLock)
+            {
+                var copy = JsonSerializer.Deserialize<ResourceBook>(sandbox!, Json)!;
+                var value = work(copy);
+                if (save)
+                {
+                    copy.Sequence++;
+                    sandbox = JsonSerializer.SerializeToUtf8Bytes(copy, Json);
+                }
+                return value;
+            }
+        }
+        using var mutex = new Mutex(false, gate);
+        try { Require(mutex.WaitOne(3000), "设置正在更新，请稍后再试。"); }
+        catch (AbandonedMutexException) { }
+        try
+        {
+            ResourceBook book;
+            try
+            {
+                book = !File.Exists(path) ? new() :
+                    JsonSerializer.Deserialize<ResourceBook>(ProtectedData.Unprotect(File.ReadAllBytes(path),
+                        null, DataProtectionScope.CurrentUser), Json) ?? throw new InvalidDataException();
+                Require(book.Format == 1 && book.Added.Count <= 48 && book.Work.Count <= 160, "资源记录格式不兼容。");
+            }
+            catch { throw new InvalidOperationException("无法核对本机资源记录，已停止提供资源。原文件保留。"); }
+            var result = work(book);
+            if (save)
+            {
+                book.Sequence++;
+                Atomic(path, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(book, Json), null, DataProtectionScope.CurrentUser));
+            }
+            return result;
+        }
+        finally { mutex.ReleaseMutex(); }
+    }
+}

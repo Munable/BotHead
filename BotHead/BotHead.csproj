@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>BotHead</AssemblyName>
+    <Version>0.8.0</Version>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <ApplicationIcon>BotHead.ico</ApplicationIcon>
+    <Product>BotHead 机器脑壳</Product>
+    <Description>局域网工作室</Description>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <DebugType>embedded</DebugType>
+    <DebugType Condition="'$(PublishSingleFile)'=='true'">none</DebugType>
+    <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
+    <DefineConstants Condition="'$(LabBuild)'=='true'">$(DefineConstants);BOTHEAD_LAB</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Content Include="../adapters/Setup.ps1;../adapters/flow/package.json;../adapters/flow/package-lock.json;../adapters/colab/requirements.txt">
+      <Link>adapters/%(FileName)%(Extension)</Link>
+      <Link Condition="'%(Extension)'=='.json'">adapters/flow/%(FileName)%(Extension)</Link>
+      <Link Condition="'%(Extension)'=='.txt'">adapters/colab/%(FileName)%(Extension)</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Content>
+    <PackageReference Include="LibGit2Sharp" Version="0.32.0" />
+    <PackageReference Include="Google.Apis.Auth" Version="1.80.0" />
+    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
+    <EmbeddedResource Include="BotHead.ico;TrayWatching.ico;TrayControl.ico;TrayPaused.ico" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(LabBuild)'!='true'">
+    <Compile Remove="Lab.cs;Probe.cs;RemoteTests.cs"/>
+  </ItemGroup>
+</Project>

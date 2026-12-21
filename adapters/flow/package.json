@@ -1,0 +1,15 @@
+{
+  "name": "bothead-flow-sidecar",
+  "version": "0.8.0",
+  "description": "Optional local adapter for Google Flow. No cookies imported from other profiles.",
+  "private": true,
+  "overrides": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "zod": "4.6.7",
+    "playwright-core": "1.66.1"
+  },
+  "dependencies": {
+    "google-flow-browser-mcp": "1.0.0",
+    "node-win-x64": "24.24.0"
+  }
+}
