@@ -23,11 +23,19 @@ internal sealed record StudioFolder(string Room, string Member, string Alias, st
         Require(!label.Any(c => char.IsControl(c) || c is '\\' or '/' or ':'), "名称不能有换行或路径符号。");
         return label;
     }
-    internal static T Read<T>(string path, int limit = 65536, bool fresh = false)
+    internal static T Read<T>(string path, int limit = 65536, bool fresh = false) =>
+        JsonSerializer.Deserialize<T>(Snapshot(path, limit, fresh), Json) ?? throw new InvalidDataException();
+
+    static byte[] Snapshot(string path, int limit, bool fresh)
     {
-        // Fast-changing SMB metadata may be replaced between polls. Retaining
-        // delete-sharing handles can return the retired inode for many seconds.
-        // Hold any exclusive read only while copying the bounded JSON bytes.
+        // After rename, this NAS can return the retired file on *repeated*
+        // exclusive opens. Break reuse with a different sharing mode first.
+        // Never parse or fall back to data from this first handle. No sleeps,
+        // system-wide cache changes, or extended heartbeat lifetimes.
+        if (fresh)
+        {
+            using var probe = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        }
         byte[] data;
         using (var file = new FileStream(path, FileMode.Open, FileAccess.Read,
             fresh ? FileShare.None : FileShare.Read | FileShare.Delete))
@@ -36,17 +44,43 @@ internal sealed record StudioFolder(string Room, string Member, string Alias, st
             data = new byte[(int)file.Length];
             file.ReadExactly(data);
         }
-        return JsonSerializer.Deserialize<T>(data, Json) ?? throw new InvalidDataException();
+        return data;
     }
     // Notes and edit claims are replaced on every change. Read through an
     // independent handle, including when the directory cache says "absent".
-    internal static List<T> Records<T>(string path, int limit)
+    internal static List<T> Records<T>(string path, int limit) => Records<T>(path, limit, out _);
+    internal static List<T> Records<T>(string path, int limit, out bool existing)
     {
         for (int attempt = 0; ; attempt++)
         {
             Plain(path);
-            try { return Read<List<T>>(path,limit,fresh:true); }
-            catch (FileNotFoundException) { return []; }
+            try
+            {
+                var rows = Read<List<T>>(path,limit,fresh:true);
+                existing = true;
+                return rows;
+            }
+            catch (FileNotFoundException) { existing = false; return []; }
+            catch (IOException e) when (attempt<3 && (e.HResult & 0xffff) is 32 or 33 or 87 or 303)
+            { Thread.Sleep(24 << attempt); }
+        }
+    }
+    // This private bare repository maintains a loose main reference. Compare
+    // its fresh value to libgit2 before operating on a possibly stale tip.
+    internal static string RevisionAt(string repo)
+    {
+        string heads = Path.Combine(repo,"refs","heads"), path = Path.Combine(heads,"main");
+        Plain(heads);
+        Plain(path);
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                var value = Encoding.ASCII.GetString(Snapshot(path, 64, true)).Trim();
+                Require(Regex.IsMatch(value, @"\A[a-f0-9]{40}\z"), "无法核对共享版本，已暂停同步。");
+                return value;
+            }
+            catch (FileNotFoundException) { return ""; }
             catch (IOException e) when (attempt<3 && (e.HResult & 0xffff) is 32 or 33 or 87 or 303)
             { Thread.Sleep(24 << attempt); }
         }

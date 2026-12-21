@@ -4,7 +4,7 @@ Keep working in Codex or Antigravity. Check which PC is free, send a separate ta
 
 [Download the Windows x64 preview](https://github.com/Munable/BotHead/releases/latest) · [22-second demo](https://github.com/Munable/BotHead/releases/download/v0.8.0/BotHead-0.8-preview.mp4) · [Source and builds](BUILD.md) · [Security](../SECURITY.md) · [MIT](../LICENSE)
 
-Choose the **win-x64.zip** asset. Update both PCs to 0.8.1 for more reliable presence detection on SMB shares.
+Choose the **win-x64.zip** asset. For SMB workspaces, update both PCs to 0.8.2 and refresh the tools in your native client. This release addresses stale presence, notes and edit records after file replacement on some NAS devices.
 
 ![Windows desktop app showing a sample two-PC studio, with simulated usage and credit data](images/overview.png)
 

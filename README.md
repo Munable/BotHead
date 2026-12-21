@@ -6,7 +6,7 @@
 
 [下载 Windows x64 预览版](https://github.com/Munable/BotHead/releases/latest) · [22 秒演示视频](https://github.com/Munable/BotHead/releases/download/v0.8.0/BotHead-0.8-preview.mp4) · [首次使用](docs/START.md) · [接入资源](docs/RESOURCES.md) · [English](docs/EN.md) · [MIT](LICENSE)
 
-在发布页选择文件名以 **win-x64.zip** 结尾的包。已有 0.8.0 的用户建议两台电脑一并更新到 0.8.1，解决部分 NAS 上伙伴状态短暂消失的问题。
+在发布页选择文件名以 **win-x64.zip** 结尾的包。使用 NAS 的用户建议两台电脑一起更新到 0.8.2，然后在原生客户端刷新工具。本版修复了部分 SMB 共享上反复读到旧状态的问题。
 
 ![BotHead 工作室的双机状态，使用示例数据](docs/images/overview.png)
 

@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>BotHead</AssemblyName>
-    <Version>0.8.1</Version>
+    <Version>0.8.2</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <ApplicationIcon>BotHead.ico</ApplicationIcon>
     <Product>BotHead 机器脑壳</Product>

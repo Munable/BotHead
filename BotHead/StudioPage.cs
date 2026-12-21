@@ -18,6 +18,7 @@ internal sealed partial class ResourceWindow
     readonly TextBlock footer = Text("",12,"Sub"), notification = Text("",13,"Sub",false,true);
     readonly Dictionary<string,Registration> clients = new();
     RoomState room = RoomState.Empty;
+    string? seenPartnersIn;
     long inspected, checkedClients;
     string[] installed = [];
     string? colabPath;
@@ -207,6 +208,7 @@ internal sealed partial class ResourceWindow
             var changed=room.Last.At!=next.Last.At || room.Error!=next.Error || room.Notes.FirstOrDefault()?.Id!=next.Notes.FirstOrDefault()?.Id
                 || !(room.Editing??[]).SequenceEqual(next.Editing??[]) || !room.Members.Select(m=>(m.Member,m.Load,m.FreeMiB,m.Busy,m.Media,m.MediaTask,m.GPU,m.Alias))
                     .SequenceEqual(next.Members.Select(m=>(m.Member,m.Load,m.FreeMiB,m.Busy,m.Media,m.MediaTask,m.GPU,m.Alias))) || room.Free!=next.Free;
+            if(next.Members.Length>0)seenPartnersIn=f.Room;
             room=next;
             if(force || changed && page is 0 or 2)RenderStudio();
         }
@@ -322,6 +324,11 @@ internal sealed partial class ResourceWindow
             rows.Children.Add(ComputerLine(peer.Alias,peer.GPU??(peer.StorageMiB==null && !peer.Media?"仅共享在线状态":"已接入工作区"),
                 peer.Load==null ? null : $"GPU {peer.Load}%    可用显存 {MachineMeters.Space(peer.FreeMiB)}",
                 peer.Busy==true || peer.MediaTask!=null,false,peer.Media));
+        }
+        if(room.Members.Length==0 && room.Error==null && book.Folder is { } active && seenPartnersIn==active.Room)
+        {
+            rows.Children.Add(Rule().Space(0,17,0,15));
+            rows.Children.Add(Text("暂未收到伙伴状态，正在自动刷新。请确认对方仍在共享在线状态。",13,"Sub",false,true));
         }
         cards.Children.Add(Surface(rows));
         cards.Children.Add(Heading("融合工作区",LinkButton("管理工作区  →",()=>Go(2))));

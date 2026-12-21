@@ -134,8 +134,7 @@ internal sealed class StudioWorker : IDisposable
             }
             if (f.Auto && sync?.IsCompleted != false)
             {
-                var path = Path.Combine(f.Repo,"refs","heads","main");
-                string revision = File.Exists(path) ? File.ReadAllText(path).Trim() : "";
+                string revision = StudioFolder.RevisionAt(f.Repo);
                 long change = Interlocked.Read(ref dirty);
                 if (lastRevision != revision || change != 0 && Now - change > 1800 || Now > nextScan)
                 {

@@ -3,7 +3,7 @@ param(
     [switch]$Test,
     [switch]$Publish,
     [string]$OutDir="dist",
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version="0.8.1"
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version="0.8.2"
 )
 
 $ErrorActionPreference="Stop"

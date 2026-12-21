@@ -11,9 +11,10 @@ internal static class ProjectEdits
         StudioFolder.Plain(p);
         return p;
     }
-    internal static List<EditClaim> Active(StudioFolder f)
+    internal static List<EditClaim> Active(StudioFolder f) => Active(f, out _);
+    static List<EditClaim> Active(StudioFolder f, out bool existing)
     {
-        var items=StudioFolder.Records<EditClaim>(PathFor(f),512*1024);
+        var items=StudioFolder.Records<EditClaim>(PathFor(f),512*1024,out existing);
         Require(items.Count<=96 && items.All(x=>StudioFolder.Allowed(x.File) && StudioFolder.ValidId(x.Member)
             && x.By.Length<=36 && x.Until<Now+9*3600000L),"请核对工作区占用记录。");
         return items.Where(x=>x.Until>Now).ToList();
@@ -24,7 +25,7 @@ internal static class ProjectEdits
             && minutes is >=1 and <=480,"请检查文件、编号和时长。");
         f.Verify();
         using var guard=f.Lock("sync");
-        var records=Active(f);
+        var records=Active(f,out bool existing);
         var claim=records.FirstOrDefault(x=>StudioFolder.Ci.Equals(x.File,file));
         string hash=Hash(Utf(f.Member+"|"+request));
         if (release && claim==null) return new {status="free"};
@@ -41,7 +42,7 @@ internal static class ProjectEdits
             claim=new(file,f.Member,f.Alias,Now+minutes*60000L,hash);
             records.Add(claim);
         }
-        StudioFolder.Put(PathFor(f),records);
+        StudioFolder.Put(PathFor(f),records,replace:existing);
         return new {status=release?"released":"held",file,until=release?(long?)null:claim.Until};
     }
     internal static object[] Describe(IEnumerable<EditClaim> locks,StudioFolder f) =>

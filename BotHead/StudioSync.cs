@@ -32,8 +32,13 @@ internal sealed class StudioSync(ResourceVault vault, StudioFolder folder)
         try { return File.Exists(Result) ? Read<SyncReport>(Result, 32 * 1048576) : SyncReport.Empty; }
         catch { return SyncReport.Empty with { Issue = "本地同步摘要不可读，请重新检查。" }; }
     }
-    internal static Commit? Tip(Repository repo) => repo.Refs[Main] is DirectReference branch
-        ? repo.Lookup<Commit>(branch.TargetIdentifier) ?? throw new InvalidDataException() : null;
+    internal static Commit? Tip(Repository repo)
+    {
+        var current = RevisionAt(repo.Info.Path);
+        var branch = repo.Refs[Main] as DirectReference;
+        Require((branch?.TargetIdentifier ?? "") == current, "共享版本正在更新，请稍后重新同步。");
+        return branch == null ? null : repo.Lookup<Commit>(current) ?? throw new InvalidDataException();
+    }
     internal static Commit CommitTree(Repository repo, Commit? parent, TreeDefinition tree, StudioFolder room, string message)
     {
         var signature = new Signature(room.Alias, "member@bothead.invalid", DateTimeOffset.Now);

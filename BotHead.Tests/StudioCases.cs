@@ -52,6 +52,7 @@ internal static partial class Tests
             r.Change(x=>x.Folder=b);
             var la = new StudioSync(l,a);
             var rb = new StudioSync(r,b);
+            Check(StudioFolder.RevisionAt(a.Repo) == "", "brand new room has no main revision");
             File.WriteAllText(Path.Combine(mine,".gitignore"),"*.never\n");
             File.WriteAllText(Path.Combine(mine,"ignore.never"),"not for share");
             File.WriteAllText(Path.Combine(mine,".env"),"not for share");
@@ -60,6 +61,7 @@ internal static partial class Tests
             File.WriteAllText(f1,"first");
             Check(la.Run("preview").Uploaded == 1 && rb.Run().Downloaded == 0, "preview without publishing, ignore patterns");
             var sent = la.Run();
+            Check(StudioFolder.RevisionAt(b.Repo) == sent.Head, "worker checks the published Git revision");
             Check(sent.Uploaded == 1 && sent.Head.Length == 40 && rb.Run().Downloaded == 1 &&
                 File.ReadAllText(f2) == "first", "initial copy with Chinese paths");
             Check(la.Run().Same == 1 && rb.Run().Uploaded == 0,"steady state has no writes to the shared branch");
@@ -70,6 +72,7 @@ internal static partial class Tests
             Check(rb.Run().Held==0, "editing release");
             File.WriteAllText(f1,"left change"); File.WriteAllText(Path.Combine(other,"note.md"),"second");
             var one = la.Run(); var two = rb.Run();
+            Check(StudioFolder.RevisionAt(a.Repo) == two.Head && one.Head != two.Head, "subsequent remote revision supersedes previous one");
             Check(one.Uploaded == 1 && two.Uploaded == 1 && two.Downloaded == 1 && la.Run().Downloaded == 1,
                 "independent edits combine");
             File.WriteAllText(f1,"edit A"); File.WriteAllText(f2,"edit B");
@@ -90,7 +93,11 @@ internal static partial class Tests
             Check(Obj(right.Execute("studio_read",Obj(new {view="status"}))).Flag("connected") &&
                 !string.IsNullOrWhiteSpace(System.Text.Json.JsonSerializer.Serialize(la.History())), "history and status");
             var post = Obj(new { workspace = a.Room, action = "note", kind="avoid", text="失败经验", requestId="test-note1" });
+            var ledger = Path.Combine(a.Hub,"brief.json");
+            _ = StudioFolder.Records<BriefNote>(ledger, 4096, out bool existed);
             left.Execute("studio_update",post); left.Execute("studio_update",post);
+            Check(!existed && Blocked(()=>StudioFolder.Put(ledger,Array.Empty<BriefNote>(),existed)),
+                "a previously missing note ledger cannot overwrite a peer's first note");
             Check(StudioBoard.Recent(b).Length == 1 && StudioBoard.Recent(b,1,"失败").Single().By == "Left", "notes deduplicate by request");
             StudioBoard.Post(b,"decision","新方向",null,"test-note2");
             Check(StudioBoard.Recent(a).First().Text=="新方向" && StudioBoard.Recent(b).Length==2,"two writers see the latest notes");
@@ -104,6 +111,17 @@ internal static partial class Tests
             StudioBoard.Announce(b,r.Read(),local,StudioBoard.Apps(true));
             Check(StudioBoard.Members(a).Single().GPU == null,"disabled hardware is withdrawn");
             var pulsePath = Path.Combine(b.Hub,"members",b.Member + ".json");
+            var series = StudioFolder.Read<MemberPulse>(pulsePath);
+            bool current = true;
+            for(int i=0;i<16;i++)
+            {
+                var next = series with { At=Now, Load=i, Busy=(i%2==0) };
+                StudioFolder.Put(pulsePath,next);
+                var seen = StudioBoard.Members(a).Single();
+                current &= seen.Load==i && seen.Busy==next.Busy;
+            }
+            Check(current,"fresh heartbeat tracks replacements including busy changes");
+            StudioBoard.Announce(b,r.Read(),local,StudioBoard.Apps(true));
             using (var busy = new FileStream(pulsePath,FileMode.Open,FileAccess.ReadWrite,FileShare.None))
             {
                 var afterReplace = Task.Run(async () => { await Task.Delay(20); busy.Dispose(); });

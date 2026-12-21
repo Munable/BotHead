@@ -28,7 +28,7 @@ internal static class StudioBoard
         string dest = Path.Combine(room.Hub, "brief.json");
         StudioFolder.Plain(dest);
         using var hold = room.Lock("brief");
-        var notes = StudioFolder.Records<BriefNote>(dest, 10 * 1048576);
+        var notes = StudioFolder.Records<BriefNote>(dest, 10 * 1048576, out bool existing);
         var prior = notes.FirstOrDefault(n => n.Request == request);
         if (prior != null)
         {
@@ -38,7 +38,8 @@ internal static class StudioBoard
         Require(notes.Count < 1500, "项目记录已满，请先在工作区归档旧记录。");
         var next = new BriefNote(Id(), room.Alias, Now, kind, text, path, request);
         notes.Add(next);
-        StudioFolder.Put(dest, notes);
+        // A cached negative lookup must never allow overwriting a new peer's first note.
+        StudioFolder.Put(dest, notes, replace:existing);
         return next;
     }
     internal static BriefNote[] Recent(StudioFolder room, int limit = 6, string? term = null)
