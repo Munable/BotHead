@@ -19,9 +19,11 @@ internal sealed record Choice(ResourceItem? ResourceItem, string Status, string 
             observedAt = live ? measured!.At : fresh ? (long?)a.AsOf : null,
             source = live ? measured!.Source : fresh ? a.Source : null, requiresReview = !ready,
             measurement = measured?.Fresh == true ? measured : null,
-            access = ResourceAccess.Method(s), site = s.Site,
+            access = ResourceAccess.Method(s), site = s.Site==null ? null : ResourceWeb.Address(s),
             conditions = s.Guidance,
-            canDraft = s.Key == "flow" ? (bool?)(book.Flow?.Active == true && FlowProvider.Installed) : null,
+            browser = ResourceWeb.Direct(s) ? "default" : null,
+            browserUse = ResourceWeb.Direct(s) ?
+                "优先复用已打开的标签页。用当前客户端已有的浏览器插件或 Computer Use 操作。没有对应网页时用 resource_use 的 open 与 route。登录交给本人，上传、提交或花费须有相应授权。" : null,
             executable = s.Key == "colab" ? Quotas.Program("colab.exe") : null,
             hardware = s.Local && !s.Custom && Meter.Fresh ? Meter.Data(s.Key == "drive-c") : null,
             note = ready ? "可在原生线程使用本机工具。长任务可先预约，结束释放。" :
@@ -33,12 +35,12 @@ internal sealed record Choice(ResourceItem? ResourceItem, string Status, string 
 internal static class ResourcePolicy
 {
     const string unavailable = "没有符合条件的入口。请回到本机资源页核对。";
-    internal static Choice Recommend(ResourceBook book, string kind, bool allowOnline, MachineMeters meter)
+    internal static Choice Recommend(ResourceBook book, string kind, bool allowOnline, MachineMeters meter, string? label = null)
     {
         string? waiting = null;
         bool spent = false;
         foreach (var s in book.All.Where(s => (allowOnline || s.Local) && book.Enabled(s)
-            && s.Kinds.Contains(kind)).OrderBy(book.Rank))
+            && s.Kinds.Contains(kind) && (label==null || s.Name.Equals(label.Trim(),StringComparison.OrdinalIgnoreCase))).OrderBy(book.Rank))
         {
             var a = book.Rule(s);
             if (book.Occupied(s) || s.Key == "workstation" && (!meter.Fresh || meter.Heavy)

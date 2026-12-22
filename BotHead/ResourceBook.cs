@@ -31,7 +31,6 @@ internal sealed class ResourceBook
     public List<Slot> Slots { get; set; } = new();
     public Dictionary<string, Reading> Observed { get; set; } = new();
     public HashSet<string> AutoRead { get; set; } = new();
-    public FlowBinding? Flow { get; set; }
 
     internal static readonly Dictionary<string, string> Kinds = new()
     {
@@ -42,11 +41,11 @@ internal sealed class ResourceBook
         new("workstation", "本机算力", ["compute"], "使用本机硬件", "本机", 10, Local:true),
         new("drive-c", "本机磁盘", ["storage"], "本机存储", "本机", 10, Local:true),
         new("colab", "Colab", ["compute"], "Colab 计算单元", "会员网页", 20, "https://colab.research.google.com/"),
-        new("flow", "Flow", ["image", "video"], "Flow 积分", "会员网页", 10, "https://flow.google.com/"),
-        new("music", "Flow Music", ["music"], "独立音乐积分", "会员网页", 10, "https://flowmusic.app/"),
+        new("flow", "Flow", ["image", "video"], "Flow 积分", "默认浏览器", 10, "https://flow.google.com/"),
+        new("music", "Flow Music", ["music"], "独立音乐积分", "默认浏览器", 10, "https://www.flowmusic.app/"),
         new("drive", "Google Drive", ["storage"], "Google 共享空间", "会员网页", 20, "https://drive.google.com/"),
         new("agy", "Antigravity", ["code"], "订阅配额，需核对超额设置", "原生应用", 10, "https://antigravity.google/docs/plans/"),
-        new("cloud", "Google Cloud", ["api"], "开发者赠金，超额可能收费", "账单核对", 10, "https://developers.google.com/program/my-benefits")
+        new("cloud", "Google Cloud", ["api"], "开发者赠金，超额可能收费", "默认浏览器", 10, "https://developers.google.com/program/my-benefits")
     ];
     internal static bool IsUltra(ResourceItem s) => !s.Local && !s.Custom;
     internal static string Unit(ResourceItem s) => s.Key switch
@@ -98,7 +97,6 @@ internal sealed class ResourceBook
         {
             if (!rule.Enabled)
             {
-                if (entry.Key == "flow") Flow = null;
                 Observed.Remove(entry.Key);
                 AutoRead.Remove(entry.Key);
             }
@@ -124,7 +122,6 @@ internal sealed class ResourceBook
         bool switched = Tier != tier;
         Tier = tier;
         UltraHidden = hide;
-        Flow = null;
         foreach (var s in Stock.Where(IsUltra))
         {
             Observed.Remove(s.Key);
@@ -143,15 +140,30 @@ internal sealed class ResourceBook
             "请填写有效的文字，检查长度和不可见字符。");
         return value;
     }
-    internal ResourceItem Add(string name, string kind, bool local, string? guidance = null)
+    internal ResourceItem Add(string name, string kind, bool local, string? guidance = null, string? site = null)
     {
         name = Clean(name, 42);
         Require(!name.Contains('\n') && !name.Contains('\r') && Kinds.ContainsKey(kind), "请选择用途并填写单行名称");
         Require(Added.Count < 48 && !All.Any(x => x.Name.Equals(name, StringComparison.OrdinalIgnoreCase)), "请检查数量或重名");
-        var s = new ResourceItem(Id(), name, [kind], local ? "用户登记 · 本地" : "费用需确认", "手动操作", 50,
+        site = string.IsNullOrWhiteSpace(site) ? null : ResourceWeb.Normalize(site);
+        Require(!local || site == null, "网页需要联网，请取消仅在本机使用。");
+        var s = new ResourceItem(Id(), name, [kind], local ? "用户登记 · 本地" : "费用需确认", site==null ? "手动操作" : "默认浏览器", 50, site,
             Local:local, Custom:true, Guidance:string.IsNullOrWhiteSpace(guidance) ? null : Clean(guidance,360));
         Added.Add(s);
         return s;
+    }
+    internal void SetWebsite(ResourceItem s, string value)
+    {
+        var before = Find(s.Key);
+        Require(before is { Custom:true, Local:false } && before.Site == s.Site, "资源已更新，请重新打开。");
+        var site = string.IsNullOrWhiteSpace(value) ? null : ResourceWeb.Normalize(value);
+        if (site == s.Site) return;
+        Require(!Slots.Any(t => t.Key==s.Key && t.Alive) && !Work.Any(w=>w.Route==s.Key && w.State=="opened"),
+            "请在占用结束后更改网址。");
+        var rule = Rule(s);
+        Invalidate(s.Key);
+        Rules[s.Key] = new Allowance(false, Priority:rule.Priority, Busy:rule.Busy, Revision:Id());
+        Added[Added.IndexOf(before!)] = before! with { Site=site, Channel=site==null ? "手动操作" : "默认浏览器" };
     }
     internal void Remove(ResourceItem s)
     {

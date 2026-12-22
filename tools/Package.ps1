@@ -19,7 +19,7 @@ try {
         'licenses/Apache-2.0.txt','licenses/dotnet-notices.txt','licenses/dotnet.txt','licenses/Extensions-notices.txt',
         'licenses/Json.NET.md','licenses/libgit2.txt','licenses/LibGit2Sharp.md','licenses/SystemManagement-notices.txt',
         'licenses/WindowsDesktop.txt')
-    $adapters=@('adapters/Setup.ps1','adapters/colab/requirements.txt','adapters/flow/package.json','adapters/flow/package-lock.json')
+    $adapters=@('adapters/Setup.ps1','adapters/colab/requirements.txt')
     $source=@('.editorconfig','.gitignore','build.ps1','docs/开始使用.txt','tools/Resources.cmd',
         'tools/Computers.cmd','tools/Package.ps1','tools/New-AppIcon.ps1','tools/Test-Resources.cjs',
         'adapters/colab/requirements.in','BotHead/packages.lock.json','BotHead/BotHead.csproj',

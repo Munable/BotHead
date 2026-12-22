@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][ValidateSet("colab","flow","media")][string]$Adapter)
+param([Parameter(Mandatory)][ValidateSet("colab","media")][string]$Adapter)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $toolsRoot = Join-Path $env:LOCALAPPDATA "BotHead\tools"
@@ -39,19 +39,6 @@ if ($Adapter -eq 'colab') {
     }
     Invoke-AdapterTool $uvPath @('pip','install','--no-config','--system-certs','--only-binary=:all:','--require-hashes','--python',(Join-Path $venv 'Scripts\python.exe'),'-r',(Join-Path $PSScriptRoot 'colab\requirements.txt'))
     Invoke-AdapterTool (Join-Path $venv 'Scripts\colab.exe') @('usage','--help')
-}
-if ($Adapter -eq 'flow') {
-    $npmPath = (Get-Command npm.cmd -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $dir = Join-Path $toolsRoot 'flow-1'
-    [void](New-Item -ItemType Directory -Force -Path $dir)
-    foreach ($leaf in @('package-lock.json','package.json')) {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "flow\$leaf") -Destination (Join-Path $dir $leaf)
-    }
-    Push-Location -LiteralPath $dir
-    try {
-        Invoke-AdapterTool $npmPath @('ci','--ignore-scripts','--no-audit','--no-fund','--registry=https://registry.npmjs.org/')
-        Invoke-AdapterTool (Join-Path $dir 'node_modules\node-win-x64\bin\node.exe') @('--version')
-    } finally { Pop-Location }
 }
 if ($Adapter -eq 'media') {
     $archive = Join-Path $cachePath 'ffmpeg-9.1.zip'

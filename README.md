@@ -6,7 +6,7 @@
 
 [下载 Windows x64 预览版](https://github.com/Munable/BotHead/releases/latest) · [22 秒演示视频](https://github.com/Munable/BotHead/releases/download/v0.8.0/BotHead-0.8-preview.mp4) · [首次使用](docs/START.md) · [接入资源](docs/RESOURCES.md) · [English](docs/EN.md) · [MIT](LICENSE)
 
-在发布页选择文件名以 **win-x64.zip** 结尾的包。使用 NAS 的用户建议两台电脑一起更新到 0.8.2，然后在原生客户端刷新工具。本版修复了部分 SMB 共享上反复读到旧状态的问题。
+在发布页选择 **win-x64.zip**。0.8.3 的 Flow、Flow Music 和 Google Cloud 可以直接用默认浏览器打开。升级后重新打开 BotHead，在原生客户端刷新工具。
 
 ![BotHead 工作室的双机状态，使用示例数据](docs/images/overview.png)
 
@@ -48,7 +48,7 @@ BotHead 自身无需注册、云中转或单独部署服务。局域网功能依
 
 Windows x64 预览版，中文界面，未签名。没有 macOS 客户端。一个配置同时绑定一个工作区。项目同步按整个变更文件传输，默认上限为每个文件 512 MiB、每个项目 12,000 个文件。请把大缓存、渲染帧和私钥留在工作区外。共享盘里的历史不是加密备份。
 
-本版接入 Google 官方授权库、Colab CLI、Antigravity CLI、社区 Flow Browser MCP、LibGit2Sharp 和 FFmpeg。不同服务的额度不通用。Flow Music 和 Cloud 目前在官网人工核对。详见[连接方式与限制](docs/RESOURCES.md)。
+Colab 用官方 CLI 查询计算单元。Flow、Flow Music 和 Google Cloud 沿用默认浏览器。原生客户端有浏览器插件或 Computer Use 时，可以复用已打开的网页。你也可以添加自己的常用网址。详见[连接方式与限制](docs/RESOURCES.md)。
 
 [从源码构建与复测](docs/BUILD.md) · [验证范围](docs/VERIFY.md) · [开源组件](THIRD_PARTY.md) · [反馈问题](https://github.com/Munable/BotHead/issues)
 

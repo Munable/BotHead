@@ -33,13 +33,65 @@ internal static partial class Tests
             Check(limits.Fresh && limits.Depleted && limits.Windows![1].Percent == null,"disabled and empty quota buckets");
             Check(!Quotas.Agy("""{"groups":[{"name":"Other","buckets":[]}]}""").Fresh, "missing windows are not 100%");
             Check(Quotas.Drive("""{"storageQuota":{"limit":"15000000000000","usage":"2000000000000"}}""").Left == 13,"Drive decimal capacity");
-            Check(FlowProvider.ValidProject("https://labs.google/fx/tools/flow/project/alpha012345") &&
-                !FlowProvider.ValidProject("https://labs.google/fx/tools/flow/project/alpha012345?q=1"), "strict official project destination");
-            if (FlowProvider.Installed)
+            // Exercise the real MCP handler with a recording URL launcher. No external calls.
+            var links = new List<string>();
+            var webVault = new ResourceVault(Path.Combine(dir,"browser"));
+            var web = new ResourceMcp(webVault,()=>local,links.Add);
+            JsonObject Website(string kind="image",string label="Flow",bool online=true) =>
+                Obj(web.Execute("resource_find",Obj(new {kind,allowOnline=online,label})));
+            object Launch(string route) => web.Execute("resource_use",Obj(new {action="open",route}));
+            Check(!Website().Flag("eligible") && !Website().ContainsKey("site"),"closed site is private");
+            Add(webVault,"flow");
+            var webpage=Website();
+            Check(webpage.Str("browser")=="default" && webpage.Str("site")=="https://flow.google.com/" &&
+                webpage.Flag("requiresReview") && !webpage.ContainsKey("canDraft") && links.Count==0,"discovery has no side effects");
+            Check(!Website(online:false).ContainsKey("site") && !Website(label:"unknown").ContainsKey("site"),"offline or unmatched query excludes websites");
+            var webRoute=webpage.Str("route");
+            Check(Obj(Launch(webRoute)).Str("status")=="requested" && links.SequenceEqual(new[]{"https://flow.google.com/"}),
+                "enabled route opens the official homepage without a project");
+            Check(Blocked(()=>web.Execute("resource_use",Obj(new { action="open",route=webRoute,url="https://example.org/" }))) &&
+                Blocked(()=>web.Execute("resource_use",Obj(new { action="open",route=webRoute,brief="private" }))) &&
+                Blocked(()=>web.Execute("resource_use",Obj(new { action="draft",route=webRoute }))) && links.Count==1,
+                "no arbitrary address or text input and no retired draft route");
+            webVault.Change(b=>b.Set(b.Find("flow")!,b.Rule(b.Find("flow")!) with {Left=55,AsOf=Now-86400001}));
+            Check(!Website().ContainsKey("balance") && Website().Str("route")==webRoute &&
+                Obj(Launch(webRoute)).Str("status")=="requested","a stale balance never expires the website");
+            webVault.Change(b=>b.Set(b.Find("flow")!,new Allowance(false)));
+            Check(Blocked(()=>Launch(webRoute)) && !Website().ContainsKey("site") && links.Count==2,"disable invalidates previous browser routes");
+            foreach(var key in new[]{"music","cloud"})
             {
-                await using var flow = new FlowProvider(l);
-                Check((await flow.Health()).Length > 0, "real third party Flow MCP startup and database health · no browser");
+                Add(webVault,key);
+                var service=webVault.Read().Find(key)!;
+                var routeToService=Website(service.Kinds[0],service.Name).Str("route");
+                Launch(routeToService);
+                Check(links.Last()==service.Site,$"{key} uses the registered HTTPS site");
             }
+            Check(new[]{"file:///C:/public","http://example.org","https://name@example.org/","https://example.org/?token=you",
+                "https://example.org/#code","https://localhost/","javascript:alert(1)","https://example.org\\other",
+                "https://example.org/%0a?x=1"}.All(s=>Blocked(()=>ResourceWeb.Normalize(s))),"refuse credentials, fragments, parameters and non-web input");
+            webVault.Change(b=>b.Add("Studio Web","image",false,site:"https://example.org/studio"));
+            Check(!Website(label:"Studio Web").ContainsKey("site"),"a custom website starts closed");
+            webVault.Change(b=>b.Set(b.Added.Single(),new Allowance(true)));
+            Add(webVault,"flow");
+            Launch(Website(label:"Studio Web").Str("route"));
+            Check(links.Last()=="https://example.org/studio" && Website().Str("site")=="https://flow.google.com/",
+                "name selection distinguishes multiple websites for the same task");
+            var oldLink=Website(label:"Studio Web").Str("route");
+            var oldSite=webVault.Read().Added.Single();
+            webVault.Change(b=>b.SetWebsite(oldSite,"https://example.org/studio2"));
+            Check(Blocked(()=>Launch(oldLink)) && !Website(label:"Studio Web").ContainsKey("site")
+                && Blocked(()=>webVault.Change(b=>b.SetWebsite(oldSite,"https://example.org/stale"))),
+                "a changed website needs permission again and stale editors cannot overwrite it");
+            Add(webVault,oldSite.Key);
+            Launch(Website(label:"Studio Web").Str("route"));
+            Check(links.Last()=="https://example.org/studio2" && Blocked(()=>Launch(oldLink)) &&
+                Blocked(()=>webVault.Change(b=>b.SetWebsite(b.Find("flow")!, "https://example.org/"))),
+                "only the new route works and users cannot change built-in links");
+            var imported=System.Text.Json.JsonSerializer.Deserialize<ResourceBook>(
+                """{"flow":{"project":"legacy","projectUrl":"https://example.org/","verifiedAt":1},"rules":{"flow":{"enabled":true}}}""",Util.Json)!;
+            Check(imported.Enabled(imported.Find("flow")!) &&
+                ResourceWeb.Address(imported.Find("flow")!)=="https://flow.google.com/" &&
+                !System.Text.Json.JsonSerializer.Serialize(imported,Util.Json).Contains("legacy"), "old profile does not override official website or require renewal");
             Check(!Obj(left.Execute("studio_read",Obj(new {view="status"}))).Flag("connected"),"private by default");
             Check(Blocked(()=>StudioFolder.Connect(mine,Path.Combine(mine,"hub"),"test","Left")),"nested directories rejected");
             Check(!new[] {"../a","C:/outside","/absolute","con.jpg","x:y","x\\y",".ssh/id_rsa","p/.env",

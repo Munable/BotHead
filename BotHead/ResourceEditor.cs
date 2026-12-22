@@ -20,14 +20,11 @@ internal sealed partial class ResourceWindow
     }
     static void Official(ResourceItem item)
     {
-        var url = ResourceBook.Stock.SingleOrDefault(x=>x.Key==item.Key)?.Site;
-        if (url == null || item.Custom || !url.StartsWith("https://", StringComparison.Ordinal))
-            throw new InvalidOperationException("没有该项的官方网页。");
-        Process.Start(new ProcessStartInfo(url){UseShellExecute=true});
+        ResourceWeb.Launch(ResourceWeb.Address(item));
     }
     static string SiteText(ResourceItem s) => s.Key switch
     {
-        "cloud" => "查看官方权益", "agy" => "查看额度说明", _ => "打开 "+s.Name
+        "cloud" => "查看官方权益", "agy" => "查看额度说明", _ when s.Custom => "打开网页", _ => "打开 "+s.Name
     };
 
     void Details(ResourceItem s)
@@ -42,9 +39,18 @@ internal sealed partial class ResourceWindow
         {
             var visit = Small(SiteText(s),()=>Official(s),"Take").WithIcon("\uE8A7","Blue",13);
             visit.ToolTip = s.Site;
-            var site = modern ? Stack(Text("服务官网",14,"Ink",true), Text("以当前账号显示为准",12,"Sub")) :
+            var site = modern ? Stack(CopyLine(new Uri(ResourceWeb.Address(s)).IdnHost,14,"Ink"), Text("在默认浏览器打开",12,"Sub")) :
                 Stack(Text(book.Grant(s),14,"Ink",true), Text("仅为套餐参考",12,"Sub"));
             info.Children.Add(Box(Docked(visit.DockAt(Dock.Right),site),13,"MutedSoft").Space(0,16));
+        }
+        TextBox? website = null;
+        if (s.Custom && !s.Local)
+        {
+            website = Input(s.Site ?? "",384);
+            AutomationProperties.SetName(website,"网页地址（选填）");
+            info.Children.Add(Text("网页地址（选填）",14,"Ink",true).Space(0,16));
+            info.Children.Add(website.Space(0,6));
+            info.Children.Add(Hint("请填公开的 HTTPS 网址。更改后清空旧余额，需重新打开资源开关。"));
         }
         bool busy = a.Busy;
         var number = Input(a.Left is decimal amount ? QuotaReading.Show(amount) : "",256);
@@ -74,7 +80,8 @@ internal sealed partial class ResourceWindow
             });
             var tools = Row(Text(unit,13,"Sub").Space(9,0,8),read,clear);
             info.Children.Add(Docked(tools.DockAt(Dock.Right),number).Space(0,8));
-            info.Children.Add(Hint("只填当前剩余数值。留空表示未知，超过 24 小时须重新核对。"));
+            info.Children.Add(Hint(ResourceWeb.Direct(s) ? "可留空。旧余额只作参考，网页入口始终保留。" :
+                "只填当前剩余数值。留空表示未知，超过 24 小时须重新核对。"));
             number.TextChanged += (_,_)=> { source = "手动填写"; verified = true; };
             if(a.Left != null)
             {
@@ -111,6 +118,7 @@ internal sealed partial class ResourceWindow
                 Require(b.Rule(s)==a && b.Tier==initialTier, "资源已经更新，请重新打开。");
                 b.Set(s,a with { Busy=holdNow, Priority=index == s.Order ? null : index, Left=left,
                     AsOf=left == null ? 0 : verified ? Now : a.AsOf, Source=left == null ? "" : source });
+                if (website != null) b.SetWebsite(s,website.Text);
             });
             window.Close();
         },"Positive");
@@ -171,6 +179,8 @@ internal sealed partial class ResourceWindow
     {
         var w = Dialog("添加资源",this,452);
         var title = Input("",42);
+        var website = Input("",384);
+        AutomationProperties.SetName(website,"网页地址（选填）");
         var details = Input("",360);
         details.AcceptsReturn=true;details.MinHeight=76;details.TextWrapping=TextWrapping.Wrap;
         string key = "other";
@@ -178,9 +188,11 @@ internal sealed partial class ResourceWindow
         choose.Click += (_,_)=>Popup(choose,ResourceBook.Kinds.Select(p=>(p.Value,p.Key==key,
             (Action)(()=>{key=p.Key; choose.Content=p.Value+"  ▾";}))));
         var local = new CheckBox { Content="只在本机使用，不需要在线服务" };
+        local.Checked+=(_,_)=>website.IsEnabled=false;
+        local.Unchecked+=(_,_)=>website.IsEnabled=true;
         var save = Small("添加", () =>
         {
-            Edit(b=>b.Add(title.Text,key,local.IsChecked==true,details.Text));
+            Edit(b=>b.Add(title.Text,key,local.IsChecked==true,details.Text,local.IsChecked==true?null:website.Text));
             w.Close();
             left.Dispatcher.BeginInvoke(()=>left.ScrollToEnd());
         },"Positive");
@@ -188,11 +200,13 @@ internal sealed partial class ResourceWindow
         var controls = Row(Small("取消",w.Close),save.Space(10));
         controls.HorizontalAlignment = HorizontalAlignment.Right;
         var body = Stack(Text("添加自己的资源",20,"Ink",true),
-            Hint("可以登记软件、订阅或设备。初始关闭，AI 看不到。请勿填写登录链接、密钥或密码。"),
+            Hint("添加后默认关闭。请勿填写登录链接、密钥或密码。"),
             Text("资源名称",14,"Ink",true).Space(0,19),title.Space(0,6),
+            Text("网页地址（选填）",14,"Ink",true).Space(0,14),website.Space(0,6),
+            Hint("填公开的 HTTPS 网址即可在默认浏览器打开。"),
             Text("使用条件（选填）",14,"Ink",true).Space(0,14),details.Space(0,6),
             Docked(choose.DockAt(Dock.Right),Text("主要用途",14,"Ink",true)).Space(0,14),
-            local.Space(0,16),Hint("只登记使用条件。不会安装软件或连接设备。"),controls.Space(0,22));
+            local.Space(0,16),controls.Space(0,20));
         w.Content = Scroll(body.Space(22,22,22,22));
         w.Loaded += (_,_)=>title.Focus();
         w.ShowDialog();

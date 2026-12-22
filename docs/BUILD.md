@@ -33,7 +33,7 @@ dotnet run --project BotHead.Tests -c Release -- --studio-ui artifacts/screens
 node tools/Test-Resources.cjs dist/BotHead.exe
 ```
 
-最后一项使用 Node 自带模块对发布程序做 stdio 握手。它读取当前用户的已配置状态，若启用了后台同步，启动进程时可能继续执行该用户的正常同步。没有必要给测试账号开放付费资源。工作室测试在已安装可选组件时会追加 Flow 连接器健康检查和 FFmpeg 用例，检查总数随环境变化。
+最后一项使用 Node 自带模块对发布程序做 stdio 握手。它读取当前用户的已配置状态。如果启用了后台同步，启动进程时可能继续执行已配置的同步。网页测试使用记录网址的替身，无需登录。安装 FFmpeg 后还会测试实际媒体处理。
 
 ## 程序入口
 
@@ -52,7 +52,7 @@ node tools/Test-Resources.cjs dist/BotHead.exe
 
 - `BotHead/ResourceMcp.cs`、`ResourceAccess.cs` 和 `Bridge.cs` 定义两组独立工具。
 - `StudioFolder.cs` 校验项目边界，`StudioSync.cs` 管理文件版本与冲突，`StudioWorker.cs` 在同一用户的进程间选择一个后台工作者，`StudioBoard.cs` 管理伙伴状态和笔记。
-- `ResourcePolicy.cs`、`ResourceSlots.cs` 管理偏好、占用与预约。`QuotaSources.cs`、`FlowProvider.cs` 和 `StudioMedia.cs` 分别接到现有工具。
+- `ResourcePolicy.cs`、`ResourceSlots.cs` 管理偏好、占用与预约。`QuotaSources.cs` 读取授权的用量。`ResourceWeb.cs` 用默认浏览器打开网页。`StudioMedia.cs` 调用媒体工具。
 - `StudioPage.cs`、`StudioInventory.cs`、`StudioWorkspaceView.cs`、`StudioClientsView.cs` 处理四个主页面。`Dashboard.cs` 和 `Viewer.cs` 处理局域网与观看。
 - `adapters/` 含可选安装脚本与版本清单。下载地址内容变更导致哈希不匹配时，先核对上游和许可证再更新锁文件。不要跳过校验。
 

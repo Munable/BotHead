@@ -93,7 +93,10 @@ internal static partial class Tests
                 Click("本机算力，已开启");
                 Check(!vault.Read().Rule(ResourceBook.Stock[0]).Enabled,"toggle revokes access");
                 DialogShot("quota","连接 Colab");
-                DialogShot("flow","连接 Flow");
+                var webButtons=Find<Button>(w).Where(b=>AutomationProperties.GetName(b).StartsWith("用默认浏览器打开 ")).ToList();
+                Check(webButtons.Count==3 && webButtons.All(b=>b.IsEnabled && b.Content as string=="打开官网  ↗"),
+                    "Flow, music and developer benefits each have a single direct website button");
+                DialogShot("flow","编辑 Flow");
                 DialogShot("drive","连接 Google Drive");
                 DialogShot("add","添加资源");
                 Click("融合工作区");
@@ -119,7 +122,7 @@ internal static partial class Tests
                     Appearance.Shared.Apply(mode);
                     for(int i=0;i<4;i++)
                     {
-                        w.ShowStudio(i,local with {At=Now},state,online,tools,true,true);
+                        w.ShowStudio(i,local with {At=Now},state,online,tools,true);
                         Paint(new[]{"overview","resources","workspace","native"}[i]+"-"+mode);
                     }
                 }
@@ -127,7 +130,7 @@ internal static partial class Tests
                 w.Width=763;w.Height=550;
                 for(int i=0;i<4;i++)
                 {
-                    w.ShowStudio(i,local with {At=Now},state,online,tools,true,true);
+                    w.ShowStudio(i,local with {At=Now},state,online,tools,true);
                     Paint("small-"+i);
                 }
                 w.Close();app.Shutdown();

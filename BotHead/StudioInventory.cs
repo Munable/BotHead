@@ -8,7 +8,7 @@ internal sealed partial class ResourceWindow
 {
     void InventoryView()
     {
-        cards.Children.Add(PageTitle("资源与额度","打开后，AI 才能查询这一项。可调整优先级，数值越小越优先。",
+        cards.Children.Add(PageTitle("资源与额度","开关决定 AI 能看到什么。点击资源名称调整优先级和额度。",
             Primary("添加资源",Add).WithIcon("\uE710","OnAccent",13)));
         void GroupRows(IEnumerable<ResourceItem> entries)
         {
@@ -32,7 +32,7 @@ internal sealed partial class ResourceWindow
             cards.Children.Add(Heading("我的资源"));
             GroupRows(book.Added.OrderBy(book.Rank));
         }
-        cards.Children.Add(Text("余额显示查询来源和时间。开启查询不会生成内容、创建云端实例或消耗 API 额度。",12,"Sub",false,true).Space(0,16,0,6));
+        cards.Children.Add(Text("网页沿用默认浏览器的登录状态。打开网页不会自动提交或扣费。",12,"Sub",false,true).Space(0,16,0,6));
     }
     FrameworkElement Line(ResourceItem s)
     {
@@ -53,7 +53,7 @@ internal sealed partial class ResourceWindow
             string reading=SourceLabel(s);
             if (s.Key=="workstation") reading=meter.Fresh ? meter.Card+"   ·   "+meter.Thermal : "正在读取处理器和显卡";
             if (s.Key=="drive-c") reading=meter.Fresh ? "系统盘可用 "+MachineMeters.Space(meter.DiskFree) : "读取容量";
-            if (s.Custom) reading=s.Guidance??s.Fee;
+            if (s.Custom) reading=s.Site!=null ? new Uri(s.Site).IdnHost+"   ·   默认浏览器" : s.Guidance??s.Fee;
             var text=(book.Occupied(s)?"已占用   ·   ":"")+reading;
             subtitle.Text=text;subtitle.ToolTip=text;
             subtitle.Foreground=Brush(book.Occupied(s)?"Amber":"Sub");
@@ -68,10 +68,12 @@ internal sealed partial class ResourceWindow
         sw.ToolTip=on?"关闭后 AI 看不到这项资源":"允许本机 AI 按需查询，不会启动任务或付款";
         var actions=Row();
         if(on) actions.Children.Add(Text("优先 "+book.Rank(s),12,"Sub").Space(0,0,9));
-        var linked = s.Key=="flow" && book.Flow?.Active==true || book.Observed.GetValueOrDefault(s.Key)?.Fresh==true;
-        var detail=online?Small(s.Key is "music" or "cloud"?"核对":linked?"查看":"接入",
-            ()=>Connector(s),"Take"):Small("设置",()=>Details(s),"Take");
-        AutomationProperties.SetName(detail,(online?"连接 ":"设置 ")+s.Name);
+        var linked = book.Observed.GetValueOrDefault(s.Key)?.Fresh==true;
+        var direct = ResourceWeb.Direct(s) && !vault.Practice;
+        var detail=direct ? Small(s.Custom?"打开网页  ↗":"打开官网  ↗",()=>Official(s),"Take") :
+            online?Small(linked?"查看":"接入",()=>Connector(s),"Take"):Small("设置",()=>Details(s),"Take");
+        if(direct)detail.ToolTip="用默认浏览器打开 "+s.Site;
+        AutomationProperties.SetName(detail,(direct?"用默认浏览器打开 ":online?"连接 ":"设置 ")+s.Name);
         actions.Children.Add(detail);
         actions.Children.Add(sw.Space(12));
         var line=Docked(actions.DockAt(Dock.Right),icon.Space(0,0,10).DockAt(Dock.Left),item.Space(0,0,5));
@@ -83,16 +85,16 @@ internal sealed partial class ResourceWindow
         var a=book.Rule(s);
         if(book.Observed.GetValueOrDefault(s.Key) is Reading r && r.At>=a.AsOf)
             return r.Fresh ? $"{r.Text}   ·   {r.Source} {Clock(r.At)}" : r.Status=="read"?"上次查询已过期   ·   "+r.Source:r.Text;
-        if(a.Left!=null && ResourceBook.Unit(s)!="")
+        if(a.Left!=null && ResourceBook.Unit(s)!="" && (!ResourceWeb.Direct(s) || ResourceBook.Fresh(a,Now)))
             return (ResourceBook.Fresh(a,Now)?"余 ":"过期记录 ")+QuotaReading.Show(a.Left.Value)+" "+ResourceBook.Unit(s)+"   ·   手动 "+When(a.AsOf);
         return s.Key switch
         {
             "colab"=>colabPath!=null?"云端计算   ·   已发现 Colab CLI，待查余额":"云端计算   ·   连接官方 API 或 CLI",
-            "flow"=>book.Flow?.Active==true?"图片、视频   ·   可在网页填草稿":connectedFlow?"图片、视频   ·   浏览器组件已安装":"图片、视频   ·   可连接浏览器",
-            "music"=>"音乐   ·   独立积分，在官网核对",
+            "flow"=>"图片与视频   ·   默认浏览器",
+            "music"=>"音乐制作   ·   默认浏览器",
             "drive"=>"共享存储   ·   授权后查看可用容量",
             "agy"=>installed.Contains("Antigravity")?"原生开发   ·   可检查 CLI 版本":"原生开发   ·   本机未发现客户端",
-            "cloud"=>"开发者赠金   ·   只核对，不调用付费 API",_=>s.Fee
+            "cloud"=>"开发者权益   ·   默认浏览器",_=>s.Fee
         };
     }
     static void OpenDir(string path)
@@ -110,7 +112,7 @@ internal sealed partial class ResourceWindow
     static async Task InstallAdapter(string name)
     {
         string script=Path.Combine(AppContext.BaseDirectory,"adapters","Setup.ps1");
-        Require(File.Exists(script) && name is "colab" or "flow" or "media", "请解压整个安装包，保留 adapters 目录。");
+        Require(File.Exists(script) && name is "colab" or "media", "请解压整个安装包，保留 adapters 目录。");
         string console=Quotas.Program("pwsh.exe") ?? Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
         using var p=Clients.Child(console,Path.GetDirectoryName(script)!,"-NoProfile","-NonInteractive","-File",script,"-Adapter",name);
         p.StandardInput.Close();
@@ -176,19 +178,19 @@ internal sealed partial class ResourceWindow
             {
                 PrintStatus(message,"正在安装至当前用户的 BotHead 目录，不修改全局环境…");
                 await InstallAdapter(name);
-                colabPath=Quotas.Program("colab.exe");connectedFlow=FlowProvider.Installed;
+                colabPath=Quotas.Program("colab.exe");
                 return "组件已安装。请继续登录或核对。";
             });
             if(id is "drive" or "colab" or "agy")
             {
                 if(id=="colab")
                 {
-                    HeadingLine("查看计算单元","Google 的 CLI 能读余额、消耗速度和实例数。Windows 兼容性有限。首次登录在自己的终端完成，授权码不要发给 AI。");
+                    HeadingLine("查看计算单元","首次使用时打开终端里的网址，核对 Google 请求的权限。授权码只粘回本机终端。查余额不会启动实例。");
                     if(colabPath==null) b.Children.Add(Row(Install("colab","安装官方 CLI（含独立 Python）")).Space(0,10));
                     else b.Children.Add(Row(Op("用 Colab 登录并读余额",async()=>
                     {
                         var cli=Quotas.Program("colab.exe")??throw new InvalidOperationException("未找到 CLI。");
-                        PrintStatus(message,"请在 Colab 的终端和浏览器完成登录。无需向对话发送凭据。");
+                        PrintStatus(message,"请打开 Colab 终端中的网址。授权码只粘回终端，按回车完成。");
                         using var login=Process.Start(new ProcessStartInfo(cli)
                         { UseShellExecute=true, WorkingDirectory=Path.GetDirectoryName(cli)!,ArgumentList={"usage"} });
                         if(login==null)throw new InvalidOperationException("无法启动 Colab。");
@@ -253,45 +255,6 @@ internal sealed partial class ResourceWindow
                 b.Children.Add(Row(Op("立即查询",async()=>(await Quotas.Refresh(vault,id)).Text,
                     id=="colab" && colabPath!=null?"Take":"Positive"),timer.Space(8)).Space(0,17));
             }
-            else if(id=="flow")
-            {
-                HeadingLine("可选的浏览器连接","使用社区项目 google-flow-browser-mcp，需已安装 npm。登录使用单独的浏览器目录。准备草稿会把文字交给 Google，不点击生成。");
-                if(!FlowProvider.Installed) b.Children.Add(Row(Install("flow","安装浏览器组件")).Space(0,10));
-                else
-                {
-                    b.Children.Add(Row(Op("检查组件",async()=>
-                    {
-                        await using var provider=new FlowProvider(vault);
-                        return await provider.Health();
-                    }),Op("在专用窗口登录",async()=>
-                    {
-                        Require(vault.Read().Enabled(item),"请先在列表中开放 Flow。");
-                        await using var provider=new FlowProvider(vault);
-                        var binding=await provider.StartLogin();
-                        vault.Change(x=> {Require(x.Enabled(item),"已关闭。");x.Flow=binding;});
-                        return "本人登录后，复制项目链接并关闭专用浏览器。";
-                    },"Positive").Space(9)).Space(0,10));
-                    if(book.Flow is FlowBinding info)
-                    {
-                        var url=Input(info.ProjectUrl??"",256);
-                        b.Children.Add(Hint("填写 labs.google 的 Flow 项目链接。请先核对会员和余额，并关闭专用浏览器。"));
-                        b.Children.Add(url.Space(0,8));
-                        var consent=new CheckBox{Content="我已登录、核实会员和积分，允许填写草稿，24 小时内有效"};
-                        b.Children.Add(consent.Space(0,10));
-                        b.Children.Add(Row(Op("连接项目",async()=>
-                        {
-                            Require(consent.IsChecked==true,"请先完成官网核对。");
-                            await using var provider=new FlowProvider(vault);
-                            var next=await provider.Confirm(info,url.Text.Trim());
-                            vault.Change(x=>{ Require(x.Enabled(item) && x.Flow==info,"已关闭或变更。"); x.Flow=next; });
-                            return "项目已连接。未生成内容。";
-                        }),Small("断开",()=>{Edit(x=>x.Flow=null);Redraw();}).Space(8)).Space(0,10));
-                    }
-                }
-            }
-            else HeadingLine("保留官方入口",id=="music"?
-                "在 Flow Music 账户页核对剩余积分。暂未接入可验证的自动查额接口，核对后可自行记录。":
-                "赠金与订阅分开，不设自动计费后备。请在官方权益和账单中核对。");
             var bottom=Row(Small("额度记录与优先级",()=>{w.Close();Details(item);},"Take"),
                 Small("完成",w.Close).Space(8));
             b.Children.Add(Rule().Space(0,19));

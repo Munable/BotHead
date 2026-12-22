@@ -18,9 +18,8 @@ internal static class ResourceAccess
     static JsonObject FilePath() => Text(460,"工作副本相对路径，使用 / 分隔");
     internal static JsonObject[] Tools() =>
     [
-        Tool("resource_use","reserve 预约需 route、minutes、requestId。release 释放需 slot。refresh 需 route。draft 将 brief 填入已连接的外部网页，需用户明确同意发送，另需 route、kind、requestId。不会提交生成。",false,
-            ["action"], ("action",Enum("reserve","release","refresh","draft")), ("route",Text(32)), ("slot",Text(32)), ("requestId",Request()),
-            ("kind",Enum("image","video")), ("brief",Text(2048)),
+        Tool("resource_use","open 仅在用户需要访问网页且没有现成标签时使用，提供 route 即可。用系统默认浏览器打开登记的网页，不登录或提交。reserve 预约需 route、minutes、requestId。release 释放需 slot。refresh 查额度需 route。",false,
+            ["action"], ("action",Enum("reserve","release","refresh","open")), ("route",Text(32)), ("slot",Text(32)), ("requestId",Request()),
             ("minutes",Obj(new { type = "integer",minimum=1,maximum=480 }))),
         Tool("studio_read","仅在该项目内查已绑定的本机目录、NAS、在线电脑和同步状态。notes 查结论或按 query 检索，history 看版本。",true,
             ["view"],("view",Enum("status","notes","history")),("query",Text(80))),
@@ -39,8 +38,8 @@ internal static class ResourceAccess
         "colab" => Quotas.Program("colab.exe") != null ? "Colab CLI 已发现。usage 查 CU，API 授权只查等级。另获授权后才能分配实例。"
             : "Colab 官方网页或已授权只读 API。不得把订阅等级当作 CU 余额。",
         "agy" => "使用原生客户端。订阅额度不等于 API 预算。",
-        "flow" => "在原生浏览器使用 Flow。若本机已授权浏览器适配器，可由工作室填写草稿。生成前由本人确认花费。",
-        "music" => "在官方音乐网页工作。音乐余额独立核对，禁止改走计费 API。",
+        "flow" => "在 Flow 网页制作图片或视频。生成前核对消耗。",
+        "music" => "在 Flow Music 网页工作。音乐余额独立核对。",
         "drive" => "已连接时可查共享余量。上传需明确授权，按原生 Drive 工具操作。",
         "cloud" => "只核对权益，未经单独授权不得消费。",
         _ => "用户登记的资源。按用户说明使用。"
@@ -48,22 +47,24 @@ internal static class ResourceAccess
     static object Peer(MemberPulse m) => new { peer = m.Member, alias = m.Alias, seenAt = m.At,
         gpu = m.GPU, busy = m.Busy, load = m.Load, priority = m.Priority, freeVRAMMiB = m.FreeMiB,
         ramFreeMiB = m.RamMiB, diskFreeMiB = m.StorageMiB, media = m.Media, mediaTask = m.MediaTask, tools = m.Apps };
-    internal static object Find(ResourceVault v, string kind, bool allow, MachineMeters m)
+    internal static object Find(ResourceVault v, string kind, bool allow, MachineMeters m, string? label = null)
     {
         var b = v.Read();
+        bool Matches(ResourceItem item) => label==null || item.Name.Equals(label.Trim(),StringComparison.OrdinalIgnoreCase);
         ResourcePolicy.Expire(b);
         bool unavailable = false;
         MemberPulse[] peers = [];
-        if (b.Folder is StudioFolder room && !v.Practice)
+        var shared = allow ? b.All.Where(x => Matches(x) && b.Enabled(x) &&
+            ResourceBook.IsUltra(x) && x.Kinds.Contains(kind)).ToArray() : [];
+        if (b.Folder is StudioFolder room && !v.Practice && (label == null || shared.Length > 0))
         {
             try
             {
                 var result = Task.Run(() =>
                 {
                     room.Verify();
-                    var blocked = allow ? b.All.Where(x => b.Enabled(x) && x.Kinds.Contains(kind) &&
-                        ResourceSlots.OtherComputer(room, x)).ToArray() : [];
-                    return (blocked, peers:StudioBoard.Members(room));
+                    var blocked = shared.Where(x => ResourceSlots.OtherComputer(room, x)).ToArray();
+                    return (blocked, peers: label == null ? StudioBoard.Members(room) : Array.Empty<MemberPulse>());
                 }).WaitAsync(TimeSpan.FromSeconds(4)).GetAwaiter().GetResult();
                 foreach (var item in result.blocked) b.Rules[item.Key] = b.Rule(item) with { Busy = true };
                 peers = result.peers.Where(p => kind switch
@@ -74,9 +75,9 @@ internal static class ResourceAccess
             }
             catch { unavailable = true; }
         }
-        var choice = ResourcePolicy.Recommend(b,kind,allow,m);
+        var choice = ResourcePolicy.Recommend(b,kind,allow,m,label);
         var answer = Obj(choice.Reply(b));
-        if (peers.Length > 0)
+        if (label == null && peers.Length > 0)
         {
             answer["peers"] = JsonSerializer.SerializeToNode(peers.Take(6).Select(Peer),Json);
             answer["next"] = "同一工作区的电脑可做独立子任务。媒体用 studio_media。原生 AI 派活需先用 bothead_status 核对目标和项目。";
@@ -86,9 +87,9 @@ internal static class ResourceAccess
                 answer["suggestedPeer"] = first.Member;
         }
         if (unavailable) answer["workspaceWarning"] = "共享状态未知，不自动改用付费资源。";
-        if (kind == "storage" && !unavailable && b.Folder != null)
+        if (label == null && kind == "storage" && !unavailable && b.Folder != null)
             answer["sharedStorage"] = Obj(new { workspace=b.Folder.Room, name=b.Folder.Title, method="studio_read / studio_update" });
-        var unavailableItems = b.All.Where(x => b.Enabled(x) && (x.Local || allow) && x.Kinds.Contains(kind) && b.Occupied(x)).Take(6)
+        var unavailableItems = b.All.Where(x => Matches(x) && b.Enabled(x) && (x.Local || allow) && x.Kinds.Contains(kind) && b.Occupied(x)).Take(6)
             .Select(x => new { name=x.Name, until=b.Slots.FirstOrDefault(s => s.Key == x.Key && s.Alive)?.Until }).ToArray();
         if (unavailableItems.Length != 0) answer["busy"] = JsonSerializer.SerializeToNode(unavailableItems,Json);
         return answer;
@@ -110,7 +111,7 @@ internal static class ResourceAccess
                     "请检查参数类型、长度和取值。");
         }
     }
-    internal static object Call(string name, JsonObject a, ResourceVault v, Func<MachineMeters> sample, Func<FlowProvider> flow)
+    internal static object Call(string name, JsonObject a, ResourceVault v, Func<MachineMeters> sample, Action<string>? launchWebsite)
     {
         Validate(name,a);
         Require(!v.Practice, "练习模式没有真实工作区。");
@@ -123,13 +124,12 @@ internal static class ResourceAccess
                 Require(a.Count == 2 && StudioFolder.ValidId(a.Str("slot")), "请提供有效预约编号。");
                 return new { released = ResourceSlots.Release(v,a.Str("slot")) };
             }
-            var item = ResourceSlots.Resolve(b,a.Str("route"));
-            if (action == "draft")
+            if (action == "open")
             {
-                Require(item.Key == "flow" && b.Flow?.Active == true && a.Count == 5 && a["brief"] != null
-                    && a["kind"]!=null && a["requestId"]!=null,"此入口没有已确认的草稿授权。");
-                return flow().Draft(v,a.Str("route"),a.Str("kind"),a.Str("brief"),key).GetAwaiter().GetResult();
+                Require(a.Count==2 && StudioFolder.ValidId(a.Str("route")), "打开网页只需要已开放的资源编号。");
+                return ResourceWeb.Open(v,a.Str("route"),launchWebsite);
             }
+            var item = ResourceSlots.Resolve(b,a.Str("route"));
             if (action == "refresh")
             {
                 Require(a.Count == 2 && b.AutoRead.Contains(item.Key) && item.Key is "agy" or "colab" or "drive",

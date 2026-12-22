@@ -22,7 +22,6 @@ internal sealed partial class ResourceWindow
     long inspected, checkedClients;
     string[] installed = [];
     string? colabPath;
-    bool connectedFlow;
     bool narrow;
     bool HasClient => clients.Values.Any(x => x.State=="current");
     static readonly string[] KnownClients = ["codex","antigravity"];
@@ -147,12 +146,12 @@ internal sealed partial class ResourceWindow
         if (interactive) _=RefreshStudio(target==3);
     }
     internal void ShowStudio(int target,MachineMeters sample,RoomState state,
-        Dictionary<string,Registration> connections,string[] tools,bool hasColab=false,bool hasFlow=false)
+        Dictionary<string,Registration> connections,string[] tools,bool hasColab=false)
     {
         Require(!interactive && modern,"仅供界面快照使用。");
         meter=sample;room=state;book=vault.Read();page=target;
         clients.Clear();foreach(var c in connections)clients[c.Key]=c.Value;
-        installed=tools; colabPath=hasColab?"colab.exe":null;connectedFlow=hasFlow;
+        installed=tools; colabPath=hasColab?"colab.exe":null;
         RenderStudio();
     }
     async Task RefreshStudio(bool force=false)
@@ -186,10 +185,10 @@ internal sealed partial class ResourceWindow
         checking=true;checkedClients=Now;
         try
         {
-            var tools=await Task.Run(()=> (StudioBoard.Apps(true), Quotas.Program("colab.exe"), FlowProvider.Installed));
+            var tools=await Task.Run(()=> (StudioBoard.Apps(true), Quotas.Program("colab.exe")));
             var entries=await Task.WhenAll(KnownClients.Select(name=>Integration.Check(name,true)));
             if (dead)return;
-            (installed,colabPath,connectedFlow)=tools;
+            (installed,colabPath)=tools;
             for(int i=0;i<KnownClients.Length;i++)clients[KnownClients[i]]=entries[i];
             RenderStudio();
         }

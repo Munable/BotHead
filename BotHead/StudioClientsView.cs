@@ -74,7 +74,7 @@ internal sealed partial class ResourceWindow
                 Stack(Text(label,15,"Ink",true),Hint(note))).Space(0,19));
         }
         Step("1","接入常用客户端","连接后刷新工具或开一个新线程。你原来的对话和工作目录保持不变。",3);
-        Step("2","只开放要用的资源","本机看硬件，云服务分别登录。有余额也不代表可以自动扣费。",1);
+        Step("2","只开放要用的资源","网页用默认浏览器打开。Colab 可单独查余额，不会自动扣费。",1);
         Step("3","多机时选择共享位置","每台电脑各用一份项目副本。按需同步文件、结论和失败经验。",2);
         body.Children.Add(Rule().Space(0,18));
         body.Children.Add(Hint("要看伙伴的真实桌面或交还控制权，请进入「小屏与接管」。需要两台电脑单独配对。"));

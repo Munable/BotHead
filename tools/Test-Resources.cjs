@@ -14,6 +14,8 @@ function probe(mode) {
     if (mode==="--resource-mcp") {
         add("tools/call",{name:"resource_find",arguments:{kind:"other",allowOnline:false}});
         add("tools/call",{name:"resource_find",arguments:{kind:"other",force:true}});
+        add("tools/call",{name:"resource_find",arguments:{kind:"video",label:"Flow",allowOnline:false}});
+        add("tools/call",{name:"resource_find",arguments:{kind:"video",label:"Flow",allowOnline:true}});
     }
     const run = spawnSync(exe,[mode],{windowsHide:true,encoding:"utf8",timeout:30000,
         input:requests.map(r=>JSON.stringify(r)).join("\n")+"\n"});
@@ -22,7 +24,7 @@ function probe(mode) {
     const lines=run.stdout.trim().split(/\r?\n/).map(x=>JSON.parse(x));
     assert.deepEqual(lines.map(x=>x.id),requests.filter(x=>x.id).map(x=>x.id));
     assert.ok(lines.every(x=>x.jsonrpc==="2.0" && x.result && !x.error));
-    const [init,list,ping,find,invalid]=lines.map(x=>x.result);
+    const [init,list,ping,find,invalid,offline,online]=lines.map(x=>x.result);
     assert.equal(init.protocolVersion,"2025-06-18");
     assert.deepEqual(ping,{});
     const names=list.tools.map(t=>t.name).sort();
@@ -35,6 +37,21 @@ function probe(mode) {
         assert.ok(!match.available || (match.local && match.requiresReview));
         assert.equal(invalid.isError,true);
         assert.match(invalid.content[0].text,/参数/);
+        const actions=list.tools.find(t=>t.name==="resource_use").inputSchema.properties.action.enum;
+        assert.ok(actions.includes("open") && !actions.includes("draft"));
+        assert.ok(!offline.isError && !online.isError);
+        const localOnly=JSON.parse(offline.content[0].text);
+        assert.ok(!localOnly.site && !localOnly.route);
+        const web=JSON.parse(online.content[0].text);
+        if (web.eligible) {
+            assert.equal(web.browser,"default");
+            assert.equal(web.site,"https://flow.google.com/");
+            assert.ok(web.browserUse && web.requiresReview && !web.peers && !("canDraft" in web));
+            console.log("PASS registered browser route. No browser launched.");
+        } else {
+            assert.ok(!web.site && !web.route);
+            console.log("PASS unavailable browser route stays private.");
+        }
     } else {
         assert.equal(init.serverInfo.name,"bothead");
         assert.deepEqual(names,["dispatch","followup","history","job","result","status","withdraw"].map(x=>"bothead_"+x));
