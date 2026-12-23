@@ -12,7 +12,7 @@ internal static partial class Tests
 {
     // WPF draws its normal controls into a bitmap. Fixed fictional names, no
     // chat, IP, actual account, or real directory is used for public images.
-    static void StudioUiCases(string folder)
+    static void StudioUiCases(string folder,bool myConnections=false)
     {
         Exception? failure=null;
         var thread=new Thread(()=>
@@ -24,7 +24,7 @@ internal static partial class Tests
                 var app=new Application {ShutdownMode=ShutdownMode.OnExplicitShutdown,
                     Resources=new ResourceDictionary{Source=new Uri("/BotHead;component/Theme.xaml",UriKind.Relative)}};
                 Appearance.Shared.Apply("light");
-                var vault=new ResourceVault(root);
+                var vault=myConnections?ResourceVault.Local():new ResourceVault(root);
                 var w=new ResourceWindow(vault,false)
                 {
                     Left=-5000,Top=-5000,WindowStartupLocation=WindowStartupLocation.Manual,ShowActivated=false,
@@ -82,15 +82,87 @@ internal static partial class Tests
                     ["antigravity"]=new("missing","尚未关联")
                 };
                 string[] tools=["Codex","Antigravity","FFmpeg","ffprobe"];
+                if(myConnections)
+                {
+                    // Explicit local-only preview. No demo records, no input
+                    // actions, no stored email, device name or workspace.
+                    var saved=vault.Read();
+                    Check(saved.Connections.Count==3 && saved.All.Where(saved.Enabled)
+                        .Select(x=>x.Key).Order().SequenceEqual(["colab","drive","flow"]) &&
+                        saved.Connections.All(x=>ConnectionCatalog.BuiltIn.ContainsKey(x.Key)),
+                        "private preview has only the three enabled stock services");
+                    w.ShowStudio(1,MachineMeters.Empty,RoomState.Empty,new(),[]);
+                    w.UpdateLayout();
+                    Check(!Find<TextBlock>(w).Any(t=>t.Text.Contains('@')),"no email in preview");
+                    Paint("我的资源");
+                    Check(vault.Read().Sequence==saved.Sequence,"local preview changes no settings");
+                    w.Close();app.Shutdown();return;
+                }
                 w.ShowStudio(0,local,RoomState.Empty,new() { ["codex"]=new("missing","尚未关联") },tools);
-                var firstNav=Find<Button>(w).First(b=>AutomationProperties.GetName(b)=="资源与额度");
-                Paint("first-run"); Click("资源与额度");
-                Check(ReferenceEquals(firstNav,Find<Button>(w).First(b=>AutomationProperties.GetName(b)=="资源与额度")),
+                var firstNav=Find<Button>(w).First(b=>AutomationProperties.GetName(b)=="我的资源");
+                Paint("first-run"); Click("我的资源");
+                Check(ReferenceEquals(firstNav,Find<Button>(w).First(b=>AutomationProperties.GetName(b)=="我的资源")),
                     "navigation retains button identity when the page is redrawn");
                 Paint("empty-resources");
+                Check(!Find<TextBox>(w).Any() && !Find<Button>(w).Any(b=>AutomationProperties.GetName(b)=="添加资源"),
+                    "primary inventory has no manual setup form");
+                Check(Find<Button>(w).Any(b=>b.Content as string=="连接原生对话"),"an unconnected client has a direct next step");
+                void ShowSaved()=>w.ShowStudio(1,local,RoomState.Empty,online,tools);
+                void Register(string name)
+                {
+                    string token=ConnectionTool.Execute(vault,Obj(new{action="inspect",id=name})).Str("check");
+                    var row=Obj(new{action="remember",id=name,check=token});
+                    if(name!="colab"){row["account"]="fiction@example.org";row["status"]="ok";row["matches"]=1;}
+                    if(name=="flow"){row["plan"]="Ultra";row["amount"]=23456m;}
+                    ConnectionTool.Execute(vault,row,()=>new("read","236 CU","Colab CLI",Now,236.25m));
+                }
+                foreach(string id in new[]{"flow","colab","drive"})Register(id);
+                ShowSaved();Paint("connected");
+                Check(Find<Button>(w).Count(b=>AutomationProperties.GetName(b).StartsWith("查看 "))==3 &&
+                    !Find<TextBox>(w).Any() && !Find<TextBlock>(w).Any(t=>t.Text.Contains('@') || t.Text=="移除"),
+                    "three saved rows without personal info, forms or visible destructive actions");
+                vault.Change(b=>{
+                    foreach(string id in new[]{"flow","drive"})b.Observed[id]=b.Observed[id] with {At=Now-3600000};
+                });
+                ShowSaved();Paint("last-known");
+                Check(Find<TextBlock>(w).Any(t=>t.Text=="上次 23,456 积分") &&
+                    Find<TextBlock>(w).Any(t=>t.Text=="已记住账号") &&
+                    !Find<TextBlock>(w).Any(t=>t.Text=="需要登录"),"aged balances and saved identities are distinct from failed logins");
+                ConnectionTool.Manage(vault,"drive","pause");ConnectionTool.Manage(vault,"colab","pause");
+                ConnectionTool.Manage(vault,"flow","pause");
+                ShowSaved();Paint("all-paused");
+                Check(!Find<TextBlock>(w).Any(t=>t.Text=="试着对 AI 说") &&
+                    Find<Button>(w).Any(b=>AutomationProperties.GetName(b)=="已停用" && b.HorizontalAlignment==HorizontalAlignment.Left),
+                    "a paused list offers aligned recovery instead of a first-use setup");
+                foreach(string id in new[]{"flow","colab","drive"}){ConnectionTool.Manage(vault,id,"resume");Register(id);}
+                ShowSaved();
+                Click("查看 Flow");Paint("expanded");Click("允许工作流");Paint("workflow");
+                Check(vault.Read().Rules["flow"].Workflow,"existing connection can be enabled for workflows in one click");
+                Click("改为仅查询");
+                Check(!vault.Read().Rules["flow"].Workflow && vault.Read().Connections.ContainsKey("flow"),
+                    "switching to read-only preserves the selected account");
+                Click("移除");Paint("confirm");Click("取消");
+                Check(vault.Read().Connections.Count==3,"cancel leaves all three connected");
+                Click("移除");Register("flow");ShowSaved();Click("确认移除");
+                Check(vault.Read().Connections.Count==3,"render never renews a pending removal after a different thread has updated the account");
+                Click("停用");Paint("paused");
+                Check(!vault.Read().Enabled(ResourceBook.Stock.Single(x=>x.Key=="flow")),"paused preference survives a redraw");
+                Click("查看 Flow");Click("恢复");
+                Check(vault.Read().Enabled(ResourceBook.Stock.Single(x=>x.Key=="flow")),"enable again explicitly");
+                Click("查看 Flow");Click("移除");Click("确认移除");
+                Check(vault.Read().Connections.Count==2 && !vault.Read().Connections.ContainsKey("flow"),"only the confirmed service was removed");
+                Register("flow");
+                w.Width=745;w.Height=552;Appearance.Shared.Apply("dark");ShowSaved();Paint("connected-small-dark");
+                Click("查看 Google Drive");Paint("drive-small-dark");
+                Click("我的资源");Click("工作室");
+                w.Width=1056;w.Height=768;Appearance.Shared.Apply("light");
+                foreach(string id in new[]{"flow","colab","drive"})ConnectionTool.Manage(vault,id,"forget");
+                ShowSaved();
+                Click("其他资源");
                 Click("本机算力，已关闭");
-                Check(vault.Read().Rule(ResourceBook.Stock[0]).Enabled,"toggle writes real local policy");
-                Click("本机算力，已开启");
+                Check(vault.Read().Workflow(ResourceBook.Stock[0]),"toggle grants the registered resource to workflows");
+                Click("查看 本机算力");
+                Click("停用");
                 Check(!vault.Read().Rule(ResourceBook.Stock[0]).Enabled,"toggle revokes access");
                 DialogShot("quota","连接 Colab");
                 var webButtons=Find<Button>(w).Where(b=>AutomationProperties.GetName(b).StartsWith("用默认浏览器打开 ")).ToList();
@@ -98,7 +170,6 @@ internal static partial class Tests
                     "Flow, music and developer benefits each have a single direct website button");
                 DialogShot("flow","编辑 Flow");
                 DialogShot("drive","连接 Google Drive");
-                DialogShot("add","添加资源");
                 Click("融合工作区");
                 Paint("new-workspace");
                 DialogShot("pair","接入工作区");

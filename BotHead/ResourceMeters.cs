@@ -6,13 +6,27 @@ internal record MachineMeters(string Gpu, int? Load, long? VideoFree, long? Vide
 {
     internal static readonly MachineMeters Empty = new("", null, null, null, null, null, null, null, null, 0);
     internal bool Fresh => Now - At is >= 0 and < 20_000;
-    internal bool Heavy => Fresh && (GpuClients > 0 || Load is >= 80 || Cpu is >= 95 ||
-        VideoFree is long free && VideoTotal is long total && free * 10 < total);
+    // Remote desktop clients can keep a compute context open indefinitely.
+    // Require two distinct, light samples before sharing their GPU. Cache hits
+    // and a single dip between frames must never count as two observations.
+    internal const int SampleInterval = 1200;
+    bool WasLight { get; init; }
+    bool Light => GpuClients > 0 && Load is >= 0 and < 20 && VideoTotal > 0 &&
+        VideoFree * 4 >= VideoTotal * 3 && VideoFree <= VideoTotal;
+    internal MachineMeters After(MachineMeters previous) => this with {
+        WasLight = At - previous.At is >= SampleInterval and < 20_000 &&
+            Gpu == previous.Gpu && GpuClients == previous.GpuClients && previous.Light
+    };
+    internal bool ClientsBusy => GpuClients > 0 && !(WasLight && Light);
+    internal bool GpuBusy => ClientsBusy || Load >= 80 ||
+        VideoFree is long free && VideoTotal is long total && free * 10 < total;
+    internal bool Heavy => Fresh && (GpuBusy || Cpu >= 95);
     internal static string Space(long? mib) => mib == null ? "—" : mib >= 1024 * 1024 ?
         (mib.Value / 1048576d).ToString("0.##") + " TiB" : (mib.Value / 1024d).ToString("0.#") + " GiB";
     internal string Card => Gpu == "" ? "本机算力" : Gpu.Replace("NVIDIA GeForce ", "").Replace(" Laptop GPU", "");
     internal string ComputeStatus => !Fresh || GpuClients == null ? "显卡计算进程数未知" :
-        GpuClients > 0 ? $"检测到 {GpuClients} 个显卡计算进程，暂不推荐" : "本次采样未发现显卡计算进程";
+        GpuClients == 0 ? "本次采样未发现显卡计算进程" :
+        ClientsBusy ? "检测到显卡计算进程，等待负载和显存余量稳定" : "存在显卡计算进程，连续采样负载较低，显存充足";
     internal string Thermal => !Fresh ? "待采样" : GpuClients > 0 ? (Load == null ? "" : $"GPU {Load}% · ") + $"{GpuClients} 个计算进程" : Heavy ? "负载较高" :
         Load == null ? "未读取显卡" : $"GPU {Load}%";
     internal string Line => !Fresh ? "准备读取硬件状态" :
@@ -60,7 +74,7 @@ internal static class MeterReader
     {
         lock (sampleLock)
         {
-            if (Now - last.At is >= 0 and < 1200) return last;
+            if (Now - last.At is >= 0 and < MachineMeters.SampleInterval) return last;
             var a = MachineMeters.Empty;
             try
             {
@@ -105,7 +119,7 @@ internal static class MeterReader
                 }
             }
             catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { }
-            return last = a with { At = Now };
+            return last = (a with { At = Now }).After(last);
         }
     }
 }

@@ -7,11 +7,11 @@ internal sealed partial class Studio
 
     // Within this process all callers share one network submission. After
     // restart the durable receipt, not the in-memory task, is authoritative.
-    public async Task<Job> Dispatch(string machine, Ticket ticket)
+    public async Task<Job> Dispatch(string machine, Ticket ticket, string origin = "tool")
     {
         string id = WorkQueue.RequestId(Identity.Key, ticket.Key);
         string digest = WorkQueue.Digest(ticket);
-        var candidate = new Transmission(machine, digest, new(() => Deliver(machine, ticket, id, digest)));
+        var candidate = new Transmission(machine, digest, new(() => Deliver(machine, ticket, id, digest, origin)));
         var current = sending.GetOrAdd(id, candidate);
         Require(current.Digest == digest && current.Machine == machine,
             "该请求编号正在投递，不可更换目标或内容 · " + id);
@@ -76,10 +76,11 @@ internal sealed partial class Studio
         return Store.Read(s => s.Sent[id].Snapshot) ?? prior;
     }
 
-    async Task<Job> Deliver(string machine, Ticket ticket, string id, string digest)
+    async Task<Job> Deliver(string machine, Ticket ticket, string id, string digest, string origin)
     {
         var previous = Store.Read(s => s.Sent.GetValueOrDefault(id));
         var link = Select(machine == "auto" && previous != null ? previous.Peer : machine, ticket.Project, ticket.Client, ticket.Mode, ticket.Model, ticket.Tools);
+        Require(Hub==null || Hub.NativeTarget(link.Peer.Id),"请在主机启用资源，并在对应执行端明确开放原生 AI 委派。");
         if (previous != null)
         {
             Require(previous.Digest == digest && previous.Peer == link.Peer.Id, "同一请求编号不可更换目标或内容");
@@ -101,7 +102,7 @@ internal sealed partial class Studio
                 Files = ticket.Files?.Select(f => f with { Body = [] }).ToArray()
             };
             var pending = new Job(id, Identity.Key, description, "unknown", "正在核对回执，请勿改号重发", Now, Now, Digest: digest);
-            Store.Change(s => s.Sent[id] = new(link.Peer.Id, id, digest, "unknown", ticket.Title, Now, pending));
+            Store.Change(s => s.Sent[id] = new(link.Peer.Id, id, digest, "unknown", ticket.Title, Now, pending, current?.Origin ?? origin));
         }
         Job j;
         try

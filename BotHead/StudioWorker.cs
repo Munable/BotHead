@@ -18,8 +18,12 @@ internal sealed class StudioWorker : IDisposable
     Task? refresh;
     Task? sync;
     CancellationTokenSource? syncing;
-    internal StudioWorker(ResourceVault v)
+    readonly bool quotaOnly;
+    readonly Func<bool>? canRefresh;
+    internal StudioWorker(ResourceVault v,bool quotaOnly=false,Func<bool>? canRefresh=null)
     {
+        this.canRefresh=canRefresh;
+        this.quotaOnly=quotaOnly;
         vault = v;
         loop = v.Practice ? Task.CompletedTask : Task.Run(() => Run(stop.Token));
     }
@@ -98,19 +102,20 @@ internal sealed class StudioWorker : IDisposable
     void Tick(CancellationToken stopToken)
     {
         var b = vault.Read();
-        if (b.AutoRead.Count != 0 && Now - lastQuota > 60_000 && refresh?.IsCompleted != false)
+        if (canRefresh?.Invoke()!=false && b.AutoRead.Count != 0 && Now - lastQuota > 60_000 && refresh?.IsCompleted != false)
         {
             lastQuota = Now;
             refresh = Task.Run(async () =>
             {
                 foreach (var key in b.AutoRead)
                 {
-                    if (stopToken.IsCancellationRequested) break;
+                    if (stopToken.IsCancellationRequested || canRefresh?.Invoke()==false) break;
                     if (b.Observed.TryGetValue(key, out var r) && Now - r.At is >= 0 and < 480000) continue;
                     try { await Quotas.Refresh(vault, key, true); } catch { }
                 }
             });
         }
+        if (quotaOnly) return;
         var f = b.Folder;
         if (f != watching) Reset(f);
         if (f == null) return;

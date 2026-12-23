@@ -64,11 +64,12 @@ internal sealed partial class Studio
         foreach (var p in saved.Friends)
         {
             var link = online.FirstOrDefault(l => l.Peer.Id == p.Id && l.Live);
-            var recent = !saved.SharingPaused && p.Grant.View && link != null && watchers.TryGetValue(link.Session, out var last) ?
+            var rights=Hub?.Effective(p.Id,p.Grant)??p.Grant;
+            var recent = !saved.SharingPaused && rights.View && link != null && watchers.TryGetValue(link.Session, out var last) ?
                 last.At(Environment.TickCount64) : ViewScope.None;
             var holding = link != null && Control.HeldBy(link.Session);
             devices.Add(new(PeerNames.Label(p, saved.Friends, saved.Alias), p.MachineName, p.Id,
-                link != null && IsFresh(p.Id), p.Grant, recent, holding));
+                link != null && IsFresh(p.Id), rights, recent, holding));
         }
         return new(saved.SharingPaused, saved.Reserved, Control.Owner,
             devices.OrderByDescending(v => v.Control).ThenByDescending(v => v.Recent != ViewScope.None)

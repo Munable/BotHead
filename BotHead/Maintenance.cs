@@ -54,7 +54,8 @@ internal sealed partial class Maintenance : IDisposable
         studio.Store.Change(s => s.Service = next);
         studio.Store.Note("维护 " + next.Client + " · " + Label(next.Action) + " · " + next.Message);
     }
-    Access? Grant(string owner) => owner == studio.Identity.Key ? new(true, true, true, true, true) : studio.Store.Find(owner)?.Grant;
+    Access? Grant(string owner) => owner == studio.Identity.Key ? new(true, true, true, true, true) :
+        studio.Store.Find(owner) is Friend peer ? studio.Hub?.Effective(owner,peer.Grant)??peer.Grant : null;
     internal static void Authorize(string client, string action, Access? access)
     {
         Require(client is "codex" or "antigravity", "客户端不可用");

@@ -35,21 +35,23 @@ internal static class ResourceAccess
     {
         "workstation" => "当前原生线程使用本机工具，先判断是否值得占用，不能仅据空闲决定派活。",
         "drive-c" => "本机工作副本。共享项目先 studio_read。",
-        "colab" => Quotas.Program("colab.exe") != null ? "Colab CLI 已发现。usage 查 CU，API 授权只查等级。另获授权后才能分配实例。"
+        "colab" => Quotas.Program("colab.exe") != null ? "Colab CLI 已发现。usage 查 CU，API 授权只查等级。启动实例前核对授权范围和费率。"
             : "Colab 官方网页或已授权只读 API。不得把订阅等级当作 CU 余额。",
         "agy" => "使用原生客户端。订阅额度不等于 API 预算。",
         "flow" => "在 Flow 网页制作图片或视频。生成前核对消耗。",
         "music" => "在 Flow Music 网页工作。音乐余额独立核对。",
-        "drive" => "已连接时可查共享余量。上传需明确授权，按原生 Drive 工具操作。",
+        "drive" => "已连接时可查共享余量。仅在已授权范围内操作指定文件。",
         "cloud" => "只核对权益，未经单独授权不得消费。",
         _ => "用户登记的资源。按用户说明使用。"
     };
     static object Peer(MemberPulse m) => new { peer = m.Member, alias = m.Alias, seenAt = m.At,
         gpu = m.GPU, busy = m.Busy, load = m.Load, priority = m.Priority, freeVRAMMiB = m.FreeMiB,
         ramFreeMiB = m.RamMiB, diskFreeMiB = m.StorageMiB, media = m.Media, mediaTask = m.MediaTask, tools = m.Apps };
-    internal static object Find(ResourceVault v, string kind, bool allow, MachineMeters m, string? label = null)
+    internal static object Find(ResourceVault v, string kind, bool allow, MachineMeters m, string? label = null,bool station=false,bool excludeCompute=false)
     {
         var b = v.Read();
+        if(station)b.Folder=null;
+        if(excludeCompute)b.Rules.Remove("workstation");
         bool Matches(ResourceItem item) => label==null || item.Name.Equals(label.Trim(),StringComparison.OrdinalIgnoreCase);
         ResourcePolicy.Expire(b);
         bool unavailable = false;
@@ -75,8 +77,11 @@ internal static class ResourceAccess
             }
             catch { unavailable = true; }
         }
-        var choice = ResourcePolicy.Recommend(b,kind,allow,m,label);
+        var choice = ResourcePolicy.Recommend(b,kind,allow,m,label,station?v:null);
         var answer = Obj(choice.Reply(b));
+        if(station)answer.Remove("executable");
+        if(station && choice.ResourceItem?.Key=="drive-c")
+            answer["access"]="主机项目目录。直接任务用 task_targets 查项目键。";
         if (label == null && peers.Length > 0)
         {
             answer["peers"] = JsonSerializer.SerializeToNode(peers.Take(6).Select(Peer),Json);
@@ -111,7 +116,7 @@ internal static class ResourceAccess
                     "请检查参数类型、长度和取值。");
         }
     }
-    internal static object Call(string name, JsonObject a, ResourceVault v, Func<MachineMeters> sample, Action<string>? launchWebsite)
+    internal static object Call(string name, JsonObject a, ResourceVault v, Func<MachineMeters> sample, Action<string>? launchWebsite = null,bool station=false)
     {
         Validate(name,a);
         Require(!v.Practice, "练习模式没有真实工作区。");
@@ -134,14 +139,14 @@ internal static class ResourceAccess
             {
                 Require(a.Count == 2 && b.AutoRead.Contains(item.Key) && item.Key is "agy" or "colab" or "drive",
                     "请先在工作室启用此项官方查询。");
-                if (b.Observed.GetValueOrDefault(item.Key) is Reading r && Now - r.At is >= 0 and < 45000) return r;
+                if (v.Current(b,item.Key) is Reading r && Now - r.At is >= 0 and < 45000) return r;
                 var updated = Quotas.Refresh(v,item.Key,true).GetAwaiter().GetResult();
                 ResourceSlots.Resolve(v.Read(),a.Str("route"));
                 return updated;
             }
             Require(a.Count == 4 && a["minutes"] != null && a["requestId"] != null, "请提供资源、请求编号和预约时长。");
             var hold = ResourceSlots.Reserve(v,a.Str("route"),key,a.Num("minutes"),
-                item.Local && !item.Custom ? sample() : MachineMeters.Empty);
+                item.Local && !item.Custom ? sample() : MachineMeters.Empty,station);
             return new { slot = hold.Id, until = hold.Until, note = "已记录占用，未启动任务。结束时用此编号 release。" };
         }
         if (name == "studio_read" && b.Folder == null)

@@ -5,8 +5,10 @@ namespace BotHead;
 internal sealed record ResourceItem(string Key, string Name, string[] Kinds, string Fee, string Channel,
     int Order, string? Site = null, bool Local = false, bool Custom = false, string? Guidance = null);
 
+// Workflow is the user's choice for this entry, not a capability of a recipe.
+// Records created before 0.9.4 remain query-only until explicitly enabled.
 internal sealed record Allowance(bool Enabled = false, decimal? Left = null, long AsOf = 0,
-    string Source = "", int? Priority = null, bool Busy = false, string Revision = "");
+    string Source = "", int? Priority = null, bool Busy = false, string Revision = "", bool Workflow = false);
 
 internal sealed record ResourceSlip(string Id, string Route, string Kind, string Title, string Brief,
     long Created, string State, string Revision, string? Result = null, long Changed = 0,
@@ -30,6 +32,11 @@ internal sealed class ResourceBook
     public StudioFolder? Folder { get; set; }
     public List<Slot> Slots { get; set; } = new();
     public Dictionary<string, Reading> Observed { get; set; } = new();
+    // The same protected, mutex-serialized record is read by every native
+    // conversation and the desktop. Never include bindings in a peer packet.
+    public Dictionary<string, ResourceBinding> Connections { get; set; } = new();
+    public Dictionary<string, string> LinkGenerations { get; set; } = new();
+    public string UnboundRevision { get; set; } = "";
     public HashSet<string> AutoRead { get; set; } = new();
 
     internal static readonly Dictionary<string, string> Kinds = new()
@@ -78,6 +85,18 @@ internal sealed class ResourceBook
     internal ResourceItem? Find(string key) => All.FirstOrDefault(s => s.Key == key);
     internal Allowance Rule(ResourceItem s) => Rules.GetValueOrDefault(s.Key) ?? new();
     internal bool Enabled(ResourceItem s) => !(UltraHidden && IsUltra(s)) && Rule(s).Enabled;
+    internal bool Workflow(ResourceItem s) => Enabled(s) && Rule(s).Workflow;
+    internal void SetWorkflow(ResourceBook shown,ResourceItem s,bool allow)
+    {
+        // A click cannot transfer to a replacement binding or an edited URL.
+        var binding=shown.Connections.GetValueOrDefault(s.Key);
+        Require(Find(s.Key)!=null && Enabled(s) && Rule(s)==shown.Rule(s) &&
+            (binding==null ? !Connections.ContainsKey(s.Key) :
+                Connections.ContainsKey(s.Key) &&
+                LinkGenerations.GetValueOrDefault(binding.Recipe.Id)==shown.LinkGenerations.GetValueOrDefault(binding.Recipe.Id)),
+            "资源已变更，请重新查看。");
+        Set(s,Rule(s) with{Workflow=allow});
+    }
     internal int Rank(ResourceItem s) => Rule(s).Priority ?? s.Order;
     internal bool Occupied(ResourceItem s) => Rule(s).Busy || ResourceSlots.Busy(this, s.Key) ||
         Work.Any(w => w.Active && w.Booking && w.Route == s.Key);
@@ -90,11 +109,12 @@ internal sealed class ResourceBook
             && rule.Left is null or (>= 0 and <= 1_000_000_000), "请检查资源设置");
         Require(!rule.Enabled || !IsUltra(entry) || !UltraHidden, "这个订阅已关闭，请先在用户页恢复。");
         var old = Rule(entry);
-        bool changed = old.Enabled != rule.Enabled || old.Busy != rule.Busy ||
+        bool changed = old.Enabled != rule.Enabled || old.Workflow != rule.Workflow || old.Busy != rule.Busy ||
             old.Priority != rule.Priority;
         Rules[entry.Key] = rule with { Revision = changed || old.Revision == "" ? Id() : old.Revision };
         if (changed)
         {
+            if (Connections.TryGetValue(entry.Key,out var binding)) LinkGenerations[binding.Recipe.Id] = Id();
             if (!rule.Enabled)
             {
                 Observed.Remove(entry.Key);
@@ -124,10 +144,15 @@ internal sealed class ResourceBook
         UltraHidden = hide;
         foreach (var s in Stock.Where(IsUltra))
         {
+            // Tier is an estimate for older entitlement cards. It cannot
+            // replace an account or the balance observed at the service.
+            bool linked = Connections.ContainsKey(s.Key);
+            if (linked && !hide) continue;
+            if (linked) LinkGenerations[s.Key] = Id();
             Observed.Remove(s.Key);
             AutoRead.Remove(s.Key);
             var a = Rule(s);
-            Rules[s.Key] = (switched ? new Allowance(Priority:a.Priority, Busy:a.Busy) : a)
+            Rules[s.Key] = (switched || linked ? new Allowance(Priority:a.Priority, Busy:a.Busy) : a)
                 with { Enabled = false, Revision = Id() };
             Invalidate(s.Key);
         }
@@ -152,6 +177,14 @@ internal sealed class ResourceBook
         Added.Add(s);
         return s;
     }
+    // Only the interactive Add action enables a manually registered resource.
+    // Merely parsing a template or receiving a suggestion grants nothing.
+    internal ResourceItem AddForWorkflow(string name,string kind,bool local,string? guidance=null,string? site=null)
+    {
+        var item=Add(name,kind,local,guidance,site);
+        Set(item,new Allowance(Enabled:true,Workflow:true));
+        return item;
+    }
     internal void SetWebsite(ResourceItem s, string value)
     {
         var before = Find(s.Key);
@@ -161,6 +194,8 @@ internal sealed class ResourceBook
         Require(!Slots.Any(t => t.Key==s.Key && t.Alive) && !Work.Any(w=>w.Route==s.Key && w.State=="opened"),
             "请在占用结束后更改网址。");
         var rule = Rule(s);
+        DropCustomBinding(s);
+        Observed.Remove(s.Key);
         Invalidate(s.Key);
         Rules[s.Key] = new Allowance(false, Priority:rule.Priority, Busy:rule.Busy, Revision:Id());
         Added[Added.IndexOf(before!)] = before! with { Site=site, Channel=site==null ? "手动操作" : "默认浏览器" };
@@ -170,8 +205,20 @@ internal sealed class ResourceBook
         Require(s.Custom && !Work.Any(w => w.Route == s.Key && w.State == "opened"), "先核对已经开始的任务。");
         Invalidate(s.Key);
         Rules.Remove(s.Key);
+        DropCustomBinding(s);
+        Observed.Remove(s.Key);
+        AutoRead.Remove(s.Key);
         Added.RemoveAll(c => c.Key == s.Key);
         Work.RemoveAll(w => w.Route == s.Key);
+    }
+    void DropCustomBinding(ResourceItem s)
+    {
+        if (!Connections.Remove(s.Key,out var link)) return;
+        // Invalidate checks for recipes still awaiting first registration
+        // without retaining a list of previously removed community IDs.
+        LinkGenerations.Remove(link.Recipe.Id);
+        LinkGenerations.Remove(s.Key);
+        UnboundRevision = Id();
     }
 }
 
@@ -179,6 +226,36 @@ internal sealed class ResourceBook
 // read/modify/write sequence across processes. Never use a stale fallback copy.
 internal sealed class ResourceVault(string root)
 {
+    // Reuse the latest reading from the same authorized account and route.
+    // No new query, file write, account details or refresh timer. Ignore probes
+    // and old observations after pause, replacement or a permission change.
+    readonly Dictionary<string,(string Generation,Reading Sample)> recent=new();
+    internal void Observe(ResourceBook b,ResourceItem item,Reading sample)
+    {
+        if(!b.Workflow(item) || !b.Connections.TryGetValue(item.Key,out var binding) ||
+            !b.LinkGenerations.TryGetValue(binding.Recipe.Id,out var gen) || Now-sample.At is <0 or >=900_000)return;
+        lock(recent)
+        {
+            if(recent.TryGetValue(item.Key,out var previous) && previous.Generation==gen &&
+                previous.Sample.At>sample.At && previous.Sample.At<=Now)return;
+            if(recent.Count>64)recent.Clear();
+            recent[item.Key]=(gen,sample with {Text="",Source="",Windows=null});
+        }
+    }
+    internal Reading? Current(ResourceBook b,string key)
+    {
+        var saved=b.Observed.GetValueOrDefault(key);
+        if(b.Find(key) is {} item && b.Workflow(item) && b.Connections.TryGetValue(key,out var binding))
+        {
+            lock(recent)
+                if(recent.TryGetValue(key,out var live) &&
+                    live.Generation==b.LinkGenerations.GetValueOrDefault(binding.Recipe.Id) &&
+                    Now-live.Sample.At is >=0 and <900_000 && live.Sample.At>=(saved?.At??0))return ForDisplay(live.Sample);
+        }
+        return ForDisplay(saved);
+        Reading? ForDisplay(Reading? r) => key=="colab" && r!=null &&
+            (r.Running!=null || r.Rate!=null) && !r.UsageFresh ? r with { Running=null,Rate=null,Text="" } : r;
+    }
     internal string Root => root;
     internal string StateDir => Path.Combine(Root, "studio");
     internal static ResourceVault Local() => new(Home);
@@ -198,7 +275,7 @@ internal sealed class ResourceVault(string root)
     readonly string gate = @"Local\BotHead.Resources." + Convert.ToHexString(SHA256.HashData(Utf(Path.GetFullPath(root).ToUpperInvariant())))[..24];
     internal ResourceBook Read() => Access(b => b, false);
     internal void Change(Action<ResourceBook> edit) => Access(b => { edit(b); return true; }, true);
-    internal T Access<T>(Func<ResourceBook, T> work, bool save)
+    internal T Access<T>(Func<ResourceBook, T> work, bool save, Func<T,bool>? commit=null)
     {
         if (Practice)
         {
@@ -206,7 +283,7 @@ internal sealed class ResourceVault(string root)
             {
                 var copy = JsonSerializer.Deserialize<ResourceBook>(sandbox!, Json)!;
                 var value = work(copy);
-                if (save)
+                if (save && (commit==null || commit(value)))
                 {
                     copy.Sequence++;
                     sandbox = JsonSerializer.SerializeToUtf8Bytes(copy, Json);
@@ -225,11 +302,12 @@ internal sealed class ResourceVault(string root)
                 book = !File.Exists(path) ? new() :
                     JsonSerializer.Deserialize<ResourceBook>(ProtectedData.Unprotect(File.ReadAllBytes(path),
                         null, DataProtectionScope.CurrentUser), Json) ?? throw new InvalidDataException();
-                Require(book.Format == 1 && book.Added.Count <= 48 && book.Work.Count <= 160, "资源记录格式不兼容。");
+                Require(book.Format == 1 && book.Added.Count <= 48 && book.Work.Count <= 160 &&
+                    book.Connections != null && book.Connections.Count <= 56 && book.LinkGenerations != null, "资源记录格式不兼容。");
             }
             catch { throw new InvalidOperationException("无法核对本机资源记录，已停止提供资源。原文件保留。"); }
             var result = work(book);
-            if (save)
+            if (save && (commit==null || commit(result)))
             {
                 book.Sequence++;
                 Atomic(path, ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(book, Json), null, DataProtectionScope.CurrentUser));

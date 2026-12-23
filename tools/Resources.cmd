@@ -1,2 +1,2 @@
 @echo off
-start "" "%~dp0BotHead.exe" --resources
+start "" "%~dp0BotHead.exe"

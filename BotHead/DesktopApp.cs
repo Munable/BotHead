@@ -10,8 +10,7 @@ internal sealed class DesktopApp : Application
 {
     readonly Studio studio;
     readonly CancellationTokenSource stop = new();
-    readonly Dashboard window;
-    readonly SafetyBar safety;
+    readonly bool production;
     readonly Forms.NotifyIcon tray;
     public bool ShuttingDown;
     internal static string TrayStatus(string owner, string watching, bool paused, bool reserved, int online)
@@ -26,13 +25,22 @@ internal sealed class DesktopApp : Application
     }
     public static int Launch(bool outbound, bool lab = false, bool trayOnly = false)
     {
-        using var mutex = new Mutex(true, @"Local\BotHead-Desktop", out bool only);
+        using var mutex = new Mutex(true, DesktopInstall.DesktopMutex, out bool only);
         if (!only)
         {
-            Bridge.Send("show", new()).GetAwaiter().GetResult();
-            return 0;
+            if(trayOnly)return 0;
+            try
+            {
+                var reply=Bridge.Send("showStation", new()).GetAwaiter().GetResult();
+                if(reply.Flag("ok"))return 0;
+            }
+            catch { /* Previous desktops do not recognize the new workbench. */ }
+            if(!trayOnly)MessageBox.Show("已有 BotHead 在运行，但没有响应工作台请求。请先确认旧版任务已完成，从托盘退出旧版后再打开。","BotHead");
+            return 1;
         }
         using var host = new Studio(Home);
+        if(!lab)host.Hub!.EnableResources();
+        using var background = new StudioWorker(host.Hub!.Vault,quotaOnly:true,canRefresh:()=>host.Hub.HostSelected);
         RenderingChoice.Apply(host.Store.Read(s => s.SoftwareRendering));
         var app = new DesktopApp(host, lab, outbound);
         host.Start(outbound);
@@ -40,164 +48,74 @@ internal sealed class DesktopApp : Application
         if (lab && outbound && Lab.Surface != null)
             return app.Run(Lab.Surface);
 #endif
-        return trayOnly ? app.Run() : app.Run(app.window);
+        if (trayOnly)return app.Run();
+#if BOTHEAD_LAB
+        if(lab)
+        {
+            var window=new Dashboard(host,app);
+            Lab.Attach(host,window,outbound);
+            return app.Run(window);
+        }
+#endif
+        app.Workbench();
+        return app.Run();
     }
     DesktopApp(Studio host, bool lab, bool outbound)
     {
         Resources = new ResourceDictionary { Source = new Uri("Theme.xaml", UriKind.Relative) };
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         studio = host;
-        void CheckDesktop() => studio.Previews.SetDesktop(!studio.Network.Sleeping && Screen.Available());
-        CheckDesktop();
-        var desktopCheck = Timer(240, CheckDesktop);
-        Appearance.Shared.FollowWindows(this, studio.Store.Read(s => s.AppTheme));
-        window = new Dashboard(studio, this);
-        safety = new SafetyBar(studio.Control);
-        var menu = new Forms.ContextMenuStrip();
-        var summary = menu.Items.Add("机器脑壳");
-        summary.Enabled = false;
+        production=!lab;
+        Appearance.Shared.FollowWindows(this,studio.Store.Read(s=>s.AppTheme));
+        var menu=new Forms.ContextMenuStrip();
+        var summary=menu.Items.Add("BotHead");
+        summary.Enabled=false;
+        menu.Items.Add("打开 BotHead",null,(_,_)=>Workbench());
+        var pause=menu.Items.Add("暂停共享",null,(_,_)=>studio.SetReserved(!studio.Store.Read(s=>s.Reserved)));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("打开机器脑壳", null, (_, _) => Restore());
-        void Recent()
+        if(!lab && DesktopInstall.IsInstalled)
         {
-            if (ShuttingDown || !window.IsEnabled)
-                return;
-            window.ShowNotices();
-            Restore();
+            var login=new Forms.ToolStripMenuItem("登录 Windows 后运行");
+            menu.Items.Add(login);
+            menu.Opening+=(_,_)=>login.Checked=File.Exists(DesktopInstall.Login);
+            login.Click+=(_,_)=>{try{DesktopInstall.Link(DesktopInstall.Login,Exe,true,!login.Checked);}catch(Exception error){Report(error);}};
         }
-        menu.Items.Add("工作通知", null, (_, _) => Recent());
-        var localViews = menu.Items.Add(studio.Previews.ActionLabel, null, (_, _) =>
+        menu.Items.Add("退出 BotHead",null,(_,_)=>Quit());
+        var icons=new TrayIcons(Math.Clamp(Forms.SystemInformation.SmallIconSize.Width,16,64));
+        tray=new Forms.NotifyIcon {Text="BotHead", Icon=icons.Image(TrayState.Default), Visible=true, ContextMenuStrip=menu};
+        void RefreshTray()
         {
-            try { studio.Previews.Pause(!studio.Previews.Paused); }
-            catch (Exception ex) { Report(ex); }
+            var hub=studio.Hub!;
+            bool host=hub.HostSelected;
+            bool reserved=studio.Store.Read(s=>s.Reserved);
+            int online=studio.Network.Online.Count(l=>studio.IsFresh(l.Peer.Id) && hub.CanSend(l.Peer.Id));
+            string label=host?"主机  ·  "+online+" 台可见设备":
+                reserved?"已暂停共享":hub.FirstStart?"正在查找主机":
+                studio.IsFresh(hub.Plan.Controller)?"已连接主机":"等待主机上线";
+            pause.Available=!host;pause.Text=reserved?"恢复共享":"暂停共享";
+            if(summary.Text!=label){summary.Text=label;tray.Text="BotHead  ·  "+label;}
+        }
+        var indicator=Timer(2200,RefreshTray);
+        RefreshTray();
+        menu.Opening+=(_,_)=>RefreshTray();
+        tray.DoubleClick+=(_,_)=>Workbench();
+        tray.BalloonTipClicked+=(_,_)=>Workbench(showTasks:true);
+        studio.ShowRequested=studio.OpenStation=()=>Dispatcher.BeginInvoke(Workbench);
+        studio.Hub!.Finished+=work=>Dispatcher.BeginInvoke(()=>
+        {
+            if(ShuttingDown || work.Receiving)return;
+            string note=studio.Store.Read(s=>s.PrivateNotices)?"在使用记录中查看结果":work.Title+" · "+work.Note;
+            tray.ShowBalloonTip(3500,"BotHead  ·  "+work.Label,Short(note,160),
+                work.State=="failed"?Forms.ToolTipIcon.Warning:Forms.ToolTipIcon.Info);
         });
-        localViews.ToolTipText = "本机看其他电脑的画面。暂停会交还键鼠，工作仍继续。";
-        menu.Items.Add("本机共享", null, (_, _) => SharingPanel.Show(studio));
-        var power = menu.Items.Add("保持唤醒", null, (_, _) => PowerPanel.Show(studio.Power));
         studio.Power.Start();
-        void PowerChanged(object sender, Microsoft.Win32.PowerModeChangedEventArgs args)
+        void Changed(object sender,Microsoft.Win32.PowerModeChangedEventArgs args)
         {
-            if (args.Mode == Microsoft.Win32.PowerModes.StatusChange)
-                studio.Power.Refresh();
-            else
-            {
-                bool sleeping = args.Mode == Microsoft.Win32.PowerModes.Suspend;
-                studio.SleepChanged(sleeping);
-                Dispatcher.BeginInvoke(DispatcherPriority.Send, () =>
-                {
-                    // Clear old frames even if both events were queued while
-                    // the local UI thread was stopped.
-                    studio.Previews.SetDesktop(false);
-                    if (!sleeping)
-                        CheckDesktop();
-                });
-            }
+            if(args.Mode==Microsoft.Win32.PowerModes.StatusChange)studio.Power.Refresh();
+            else studio.SleepChanged(args.Mode==Microsoft.Win32.PowerModes.Suspend);
         }
-        Microsoft.Win32.SystemEvents.PowerModeChanged += PowerChanged;
-        Exit += (_, _) =>
-        {
-            Microsoft.Win32.SystemEvents.PowerModeChanged -= PowerChanged;
-            studio.Power.Dispose();
-        };
-        var pins = new Forms.ToolStripMenuItem("置顶小屏");
-        menu.Items.Add(pins);
-        var hidePins = pins.DropDownItems.Add("暂时隐藏小屏", null, (_, _) => window.TogglePins());
-        pins.DropDownItems.Add("精简显示到主屏右侧", null, (_, _) => window.GatherPins(false, true));
-        pins.DropDownItems.Add("精简显示到主屏左侧", null, (_, _) => window.GatherPins(true, true));
-        pins.DropDownItems.Add("关闭全部置顶小屏", null, (_, _) => window.ClosePins());
-        var reclaim = menu.Items.Add("立即收回控制", null, (_, _) => studio.Control.Release());
-        var sharing = menu.Items.Add("暂停本机共享", null, (_, _) =>
-        {
-            try
-            {
-                studio.PauseSharing(!studio.Store.Read(s => s.SharingPaused));
-            }
-            catch (Exception ex) { Report(ex); }
-        });
-        var reserve = menu.Items.Add("留给自己", null, (_, _) =>
-        {
-            try
-            {
-                studio.SetReserved(!studio.Store.Read(s => s.Reserved));
-            }
-            catch (Exception ex) { Report(ex); }
-        });
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("退出 BotHead", null, (_, _) => Quit());
-        var icons = new TrayIcons(Math.Clamp(Forms.SystemInformation.SmallIconSize.Width, 16, 64));
-        tray = new Forms.NotifyIcon { Text = "BotHead · 机器脑壳", Icon = icons.Image(TrayState.Default), Visible = true, ContextMenuStrip = menu };
-        void UpdateTray()
-        {
-            var (paused, reserved) = studio.Store.Read(s => (s.SharingPaused, s.Reserved));
-            string owner = studio.Control.Owner;
-            var audience = studio.Audience();
-            var icon = icons.Image(TrayIcons.State(owner, paused, audience.Visible));
-            if (!ReferenceEquals(icon, tray.Icon))
-                tray.Icon = icon;
-            string label = TrayStatus(owner, audience.Labels, paused, reserved, studio.Network.Online.Count(link => studio.IsFresh(link.Peer.Id)));
-            string text = "BotHead  ·  " + label;
-            if (tray.Text != text)
-                tray.Text = text;
-            if (summary.Text != label)
-                summary.Text = label;
-            sharing.Text = paused ? "恢复本机共享" : "暂停本机共享";
-            localViews.Text = studio.Previews.ActionLabel;
-            var wake = studio.Power.View;
-            power.Text = "保持唤醒    " + wake.Label;
-            power.ToolTipText = wake.Detail;
-            reserve.Text = reserved ? "恢复接单" : "留给自己";
-            reclaim.Enabled = owner != "";
-            pins.Available = window.PinCount > 0;
-            if (pins.Available)
-            {
-                pins.Text = "置顶小屏    " + window.PinCount;
-                hidePins.Text = window.PinAction;
-            }
-        }
-        var indicator = Timer(1100, UpdateTray);
-        UpdateTray();
-        menu.Opening += (_, _) => UpdateTray();
-        tray.DoubleClick += (_, _) => Restore();
-        // Windows may deliver a click from an older notification. Show the
-        // receipt list without opening a native application or starting a feed.
-        tray.BalloonTipClicked += (_, _) => Recent();
-        studio.ShowRequested = () => Dispatcher.BeginInvoke(Restore);
-        studio.StopRequested = () => Dispatcher.InvokeAsync(() => Quit(true)).Task;
-        studio.ShowController = name => Dispatcher.InvokeAsync(() =>
-        {
-            Require(studio.Control.Owner == name, "控制已交还");
-            safety.Update(name);
-        }, DispatcherPriority.Send).Task;
-        studio.Control.Changed += owner =>
-        {
-            if (owner == "")
-                Dispatcher.BeginInvoke(DispatcherPriority.Send, () =>
-                {
-                    if (!studio.Control.Busy)
-                        safety.Update("");
-                });
-        };
-        studio.Notice += job => Dispatcher.BeginInvoke(() =>
-        {
-            if (ShuttingDown)
-                return;
-            var alert = studio.Store.Read(s => WorkNotice.Describe(s, studio.Identity.Key, job));
-            if (alert == null)
-                return;
-            if (alert.Chime)
-                System.Media.SystemSounds.Asterisk.Play();
-            tray.ShowBalloonTip(4000, alert.Title, alert.Body, alert.Attention ? Forms.ToolTipIcon.Warning : Forms.ToolTipIcon.Info);
-        });
-        studio.Codex.Journal.Finished += record => Dispatcher.BeginInvoke(() =>
-        {
-            if (ShuttingDown)
-                return;
-            if (record.Run.Result != "interrupted" && studio.Store.Read(s => s.Sound))
-                System.Media.SystemSounds.Asterisk.Play();
-            tray.ShowBalloonTip(4000, "BotHead  ·  本机 Codex " + record.Run.Label,
-                "可从工作通知返回原生对话", Forms.ToolTipIcon.Info);
-        });
-        studio.Network.Confirm = pair => Dispatcher.InvokeAsync(() => Dialogs.Confirm(window, pair)).Task;
+        Microsoft.Win32.SystemEvents.PowerModeChanged+=Changed;
+        Exit+=(_,_)=>Microsoft.Win32.SystemEvents.PowerModeChanged-=Changed;
         var bridge = new Bridge(studio) { LabMode = lab };
         _ = Task.Run(() => Fire(() => bridge.Listen(stop.Token), ex => { if (!stop.IsCancellationRequested) studio.Store.Note("原生对话入口失败 " + ex.Message); }));
         DispatcherUnhandledException += (_, e) =>
@@ -207,25 +125,25 @@ internal sealed class DesktopApp : Application
             studio.Control.Release();
             Report(e.Exception);
         };
-        Exit += (_, _) => { desktopCheck.Stop(); indicator.Stop(); stop.Cancel(); tray.Visible = false; tray.Dispose(); menu.Dispose(); icons.Dispose(); };
+        Exit += (_, _) => { indicator.Stop(); stop.Cancel(); tray.Visible = false; tray.Dispose(); menu.Dispose(); icons.Dispose(); };
         SessionEnding += (_, _) => { ShuttingDown = true; studio.Control.Release(); };
-#if BOTHEAD_LAB
-        if (lab)
-            Lab.Attach(studio, window, outbound);
-#endif
     }
-    void Restore()
+    internal void Workbench() => Workbench(false);
+    void Workbench(bool showTasks)
     {
-        window.Show();
-        if (window.WindowState == WindowState.Minimized)
-            window.WindowState = WindowState.Normal;
-        window.Activate();
+        var primary = Windows.OfType<ResourceWindow>().FirstOrDefault(w=>w.IsStation);
+        if(primary==null) primary=new ResourceWindow(studio.Hub!.Vault,station:studio)
+            {ConnectDefault=production?Integration.ConnectMissing:null};
+        primary.Show();
+        if(showTasks)primary.ShowTasks();
+        if(primary.WindowState==WindowState.Minimized)primary.WindowState=WindowState.Normal;
+        primary.Activate();
     }
     public void Quit(bool lab = false)
     {
-        if (studio.Queue.Active && !lab)
+        if ((studio.Queue.Active || studio.Hub?.Occupied==true) && !lab)
         {
-            MessageBox.Show(window, "还有本机工作在执行或待确认。关闭看板将继续在托盘运行，工作结束后可退出。", "BotHead");
+            MessageBox.Show("还有本机工作在执行或待确认。关闭窗口即可让程序继续在托盘运行。", "BotHead");
             return;
         }
         ShuttingDown = true;

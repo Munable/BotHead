@@ -21,25 +21,26 @@ internal static class McpProbe
             if (item.State != "current" || !string.Equals(item.Command, Exe, StringComparison.OrdinalIgnoreCase))
                 return new(false, "registration", item.Message + "，未启动入口", Now);
             // Never execute a command obtained from the native config.
-            return await Inspect(() => Clients.Child(Exe, Home, "--mcp"));
+            return await Inspect(() => Clients.Child(Exe, Home, item.Full ? "--mcp-full" : "--mcp"), item.Full);
         }
         finally { single.Release(); }
     }
 
-    internal static bool SameTools(JsonArray listed)
+    internal static bool SameTools(JsonArray listed, bool full=false)
     {
-        var expected = Bridge.Tools();
+        var expected = full ? Station.Tools() : CompactMcp.Tools();
         return expected.Length == listed.Count && expected.All(tool => listed.Any(remote =>
             tool.Str("name") == remote.Str("name") &&
+            JsonNode.DeepEquals(tool["annotations"], remote?["annotations"]) &&
             JsonNode.DeepEquals(tool["inputSchema"], remote?["inputSchema"])));
     }
     internal static bool IsLocal(JsonNode? value) =>
         value?["local"].Str("machineName") == Machine &&
         value?["local"].Str("build") == Util.Version &&
         value?["local"]?["observedAt"]?.GetValue<long>() > 0 &&
-        value?["peers"] is JsonArray;
+        value?["targets"] is JsonArray;
 
-    internal static async Task<McpCheck> Inspect(Func<Process> start)
+    internal static async Task<McpCheck> Inspect(Func<Process> start, bool full=false)
     {
         string step = "启动入口";
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
@@ -95,14 +96,12 @@ internal static class McpProbe
                 {
                 });
                 var tools = list["tools"]!.AsArray();
-                Require(SameTools(tools), "工具清单不完整");
+                Require(SameTools(tools,full), "工具清单不完整");
                 step = "查询本机状态";
                 var result = await Request(3, "tools/call", new
                 {
-                    name = "bothead_status",
-                    arguments = new
-                    {
-                    }
+                    name = "task_targets",
+                    arguments = full ? (object)new { } : new { detail=true }
                 });
                 var answer = result["content"]?[0];
                 Require(!result.Flag("isError") && answer.Str("type") == "text" && IsLocal(JsonNode.Parse(answer.Str("text"))),

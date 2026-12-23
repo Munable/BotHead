@@ -44,13 +44,13 @@ internal static class ResourceSlots
     internal static ResourceItem Resolve(ResourceBook book, string route)
         => book.All.FirstOrDefault(s => book.Enabled(s) && route.Length == 32 && book.Rule(s).Revision == route)
             ?? throw new InvalidOperationException("入口已失效，请重新查询。");
-    internal static Slot Reserve(ResourceVault vault, string route, string request, int minutes, MachineMeters meter)
+    internal static Slot Reserve(ResourceVault vault, string route, string request, int minutes, MachineMeters meter,bool station=false)
     {
         Require(Regex.IsMatch(request, @"\A[A-Za-z0-9_-]{8,64}\z") && minutes is >= 1 and <= 480,
             "请提供稳定请求编号和 1 到 480 分钟的时长。");
         var book = vault.Read();
         var item = Resolve(book, route);
-        bool paired = ResourceBook.IsUltra(item) && book.Folder != null;
+        bool paired = !station && ResourceBook.IsUltra(item) && book.Folder != null;
         StudioFolder? folder = paired ? book.Folder : null;
         folder?.Verify();
         using var gate = folder?.Lock("reserve");
@@ -83,7 +83,7 @@ internal static class ResourceSlots
                 Require(!b.Occupied(item) && b.Slots.Count < 56, "该资源已有任务，暂缓使用。");
                 Require(item.Key != "workstation" || meter.Fresh && !meter.Heavy, "当前算力忙碌或状态未知。");
                 Require(item.Key != "drive-c" || meter.Fresh && meter.DiskFree > 0, "磁盘状态未知或空间不足。");
-                Require(b.Rule(item).Left != 0 && b.Observed.GetValueOrDefault(item.Key)?.Depleted != true,
+                Require(b.Rule(item).Left != 0 && vault.Current(b,item.Key)?.Depleted != true,
                     "资源余额不足。");
                 b.Slots.Add(slot);
                 return slot;

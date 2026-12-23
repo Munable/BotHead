@@ -21,6 +21,15 @@ internal sealed class DialogueEvidence
 
     internal static string ActionFor(string name) => name switch
     {
+        "task_targets" => "查询执行端",
+        "task_submit" => "提交直接任务",
+        "task_cancel" => "停止直接任务",
+        "task_status" => "核对直接任务",
+        "task_history" => "查询任务记录",
+        "resource_find" => "查询资源",
+        "resource_use" => "使用资源",
+        "resource_propose" => "建议资源",
+        "resource_receipt" => "查询回执",
         "bothead_history" => "查找记录",
         "bothead_status" => "查询状态",
         "bothead_dispatch" => "派活",

@@ -3,7 +3,8 @@ param(
     [switch]$Test,
     [switch]$Publish,
     [string]$OutDir="dist",
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version="0.8.3"
+    [string]$TestDir="artifacts\tests",
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version="0.9.7"
 )
 
 $ErrorActionPreference="Stop"
@@ -31,7 +32,14 @@ try {
     $env:DOTNET_NOLOGO="1"
     Invoke-BotHeadBuild build BotHead -c Release "-p:Version=$Version"
     if ($Test) {
-        Invoke-BotHeadBuild run --project BotHead.Tests -c Release "-p:Version=$Version"
+        Invoke-BotHeadBuild build BotHead.Tests -c Release "-p:Version=$Version"
+        $tests='BotHead.Tests\bin\Release\net10.0-windows10.0.19041.0\BotHead.Tests.dll'
+        foreach($suite in @('software','resources','connections','studio','studio-ui','station','station-recovery','station-discovery','station-routing','station-processes','station-mcp','station-ui','station-journey','station-render')) {
+            $params=@($tests,"--$suite")
+            if ($suite.StartsWith('station') -or $suite -in @('studio-ui','connections')) { $params += Join-Path $TestDir $suite }
+            & $dotnet @params
+            if ($LASTEXITCODE) { throw "Failed $suite with exit $LASTEXITCODE" }
+        }
     }
     if ($Publish) {
         $params=@(
@@ -40,8 +48,9 @@ try {
             '-p:EnableCompressionInSingleFile=true',"-p:Version=$Version",'-o',$OutDir
         )
         Invoke-BotHeadBuild @params
-        Copy-Item -LiteralPath 'tools/Resources.cmd' -Destination (Join-Path $OutDir '工作室资源.cmd')
-        Copy-Item -LiteralPath 'tools/Computers.cmd' -Destination (Join-Path $OutDir '电脑与小屏.cmd')
+        Copy-Item -LiteralPath 'tools/Resources.cmd' -Destination (Join-Path $OutDir '主机工作台.cmd')
+        Copy-Item -LiteralPath 'tools/Update.cmd' -Destination (Join-Path $OutDir '原位更新.cmd')
+        Copy-Item -LiteralPath 'tools/Update-BotHead.ps1' -Destination $OutDir
         $hash=Get-FileHash -LiteralPath (Join-Path $OutDir "BotHead.exe") -Algorithm SHA256
         $hash.Hash.ToLowerInvariant()+"  BotHead.exe" |
             Set-Content -LiteralPath (Join-Path $OutDir "BotHead.exe.sha256") -Encoding Ascii

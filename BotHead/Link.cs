@@ -337,8 +337,11 @@ internal sealed partial class Network(Store store, Identity local, int port = Po
             _ = Task.Run(() => incoming.Run(Listen, stop.Token));
         if (loopback)
             return;
-        if (!outboundOnly)
+        if (!outboundOnly || Resources!=null)
+        {
             _ = Task.Run(() => discovery.Run(Discover, stop.Token));
+            if(Resources!=null)_=Task.Run(()=>Fire(FindMembers,e=>store.Note("查找设备 · "+Short(e.Message))));
+        }
         _ = Task.Run(() => Fire(Recover, e => { if (!stop.IsCancellationRequested) store.Note("重连 · " + e.Message); }));
     }
     async Task Recover()
@@ -367,7 +370,9 @@ internal sealed partial class Network(Store store, Identity local, int port = Po
     }
     async Task Discover(Action bound)
     {
-        using var udp = new UdpClient(new IPEndPoint(IPAddress.Any, port)) { EnableBroadcast = true };
+        // A previously installed outbound-only host can discover resources by
+        // sending from an ephemeral port. It never starts a TCP listener.
+        using var udp = new UdpClient(new IPEndPoint(IPAddress.Any, OutboundOnly?0:port)) { EnableBroadcast = true };
         using var scope = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         bound();
         var send = Announce(udp, scope.Token);
@@ -380,24 +385,28 @@ internal sealed partial class Network(Store store, Identity local, int port = Po
     {
         while (!token.IsCancellationRequested)
         {
+            var member=Advertisement();
             foreach (var a in Lan.Addresses().Where(i => i.PrefixLength <= 30))
             {
+                var opening = Invitation;
                 var hello = JsonSerializer.SerializeToUtf8Bytes(new
                 {
                     bh = 1,
                     key = local.Key,
-                    name = PairingOpen ? store.Read(s => s.Alias) : "",
-                    pair = PairingOpen
+                    name = opening!=null ? store.Read(s => s.Alias) : "",
+                    pair = opening!=null
                 }, Json);
                 try
                 {
-                    await udp.SendAsync(hello, new IPEndPoint(Lan.Broadcast(a), port), token);
+                    var to=new IPEndPoint(Lan.Broadcast(a),port);
+                    if(member!=null)await udp.SendAsync(member,to,token);
+                    if(Resources==null || store.Read(s=>s.Friends.Count>0))await udp.SendAsync(hello,to,token);
                 }
                 catch (SocketException) { }
             }
             foreach (var item in found.Where(k => Now - k.Value.Seen is < 0 or > 20000).ToArray())
                 found.TryRemove(item);
-            await Task.Delay(PairingOpen ? 1600 : 5000, token);
+            await Task.Delay(PairingOpen || member!=null ? 2200 : 5000, token);
         }
     }
     async Task ReceiveAnnouncements(UdpClient udp, CancellationToken token)
@@ -415,11 +424,20 @@ internal sealed partial class Network(Store store, Identity local, int port = Po
             try
             {
                 var o = JsonNode.Parse(r.Buffer);
+                if(o.Num("bh")==2)
+                {
+                    if(ReceiveMember(o,r.RemoteEndPoint.Address) && !OutboundOnly && r.RemoteEndPoint.Port!=port &&
+                        o.Str("role")!=Resources!.LocalRole && Advertisement() is {} reply)
+                        await udp.SendAsync(reply,r.RemoteEndPoint,token);
+                    continue;
+                }
+                if(Resources!=null && o.Flag("pair"))continue;
                 string key = o.Str("key");
                 if (o.Num("bh") != 1 || key == local.Key || !Regex.IsMatch(key, "^[0-9A-F]{64}$") ||
                    (!o.Flag("pair") && store.Find(key) == null) || found.Count >= 128 && !found.ContainsKey(key))
                     continue;
-                found[key] = new(key, Lan.Clean(o.Str("name")), r.RemoteEndPoint.Address.ToString(), Now);
+                found[key] = new(key, Lan.Clean(o.Str("name")), r.RemoteEndPoint.Address.ToString(), Now,
+                    o.Flag("pair") && o.Str("role") is "host" or "resource" ? o.Str("role") : "");
             }
             catch (Exception) { }
         }
@@ -506,7 +524,7 @@ internal sealed partial class Network(Store store, Identity local, int port = Po
         try
         {
             string key = await wire.Authenticate(local, dial, k => (expected == null || expected == k) &&
-                (store.Find(k) != null || (Valid(window) && (!dial || pair))), ct.Token);
+                (store.Find(k) != null || (Resources==null ? Valid(window) && (!dial || pair) : Identified(k,ip))), ct.Token);
             var known = store.Find(key);
             string salt = Hash(RandomNumberGenerator.GetBytes(32));
             await wire.Write(new
@@ -515,7 +533,8 @@ internal sealed partial class Network(Store store, Identity local, int port = Po
                 name = store.Read(s => s.Alias),
                 machine = Machine,
                 commit = Hash(Utf(salt)),
-                pair = pair || known == null
+                role = Resources?.LocalRole,
+                pair = Resources==null && (pair || known == null)
             }, ct.Token);
             var hello = await wire.Read(2048, ct.Token);
             Require(hello.Num("v") == 1, "协议版本不兼容");
@@ -523,7 +542,14 @@ internal sealed partial class Network(Store store, Identity local, int port = Po
             var machine = Lan.Clean(hello.Str("machine"));
             Require(name != "" && machine != "", "缺少设备名");
             bool first = known == null || hello.Flag("pair") || pair;
-            if (first)
+            if(first && Resources!=null)
+            {
+                string role=hello.Str("role");
+                Require(known==null && !pair && !hello.Flag("pair") && Identified(key,ip,role),"未识别此设备。");
+                known=Resources.AddMember(key,role,name,machine,ip,
+                    ()=>!ct.IsCancellationRequested && SessionEpoch==epoch && Identified(key,ip,role));
+            }
+            else if (first)
             {
                 Require(!dial || pair, "对方已不再保留配对，请重新核对两端设备");
                 Require(Valid(window) && pairLock.Wait(0), "请先在两台电脑点「添加电脑」，一次只配对一台");
@@ -542,10 +568,9 @@ internal sealed partial class Network(Store store, Identity local, int port = Po
                     long Remaining() => Valid(window) && !ct.IsCancellationRequested ?
                         Math.Min(window!.Remaining, Math.Max(0, 120000 - (Environment.TickCount64 - started))) : 0;
                     Require(Remaining() > 0, "本轮配对已关闭，请重新核对设备");
-                    var grant = await Confirm(new(name, machine, ip, code, key)
-                    {
-                        Remaining = Remaining
-                    }).WaitAsync(ct.Token);
+                    var request = new Pairing(name,machine,ip,code,key){Remaining=Remaining};
+                    Require(hello.Str("role")=="","请使用个人安装包。");
+                    var grant = await Confirm(request).WaitAsync(ct.Token);
                     if (Remaining() == 0)
                         grant = null;
                     await wire.Write(new
@@ -632,8 +657,10 @@ internal sealed partial class Network(Store store, Identity local, int port = Po
                 link.Rename(name);
         }
     }
+    internal Action<string>? BeforeForget;
     public void Forget(string key)
     {
+        BeforeForget?.Invoke(key);
         lock (online)
         {
             store.Change(s => { s.Friends.Remove(key); s.LastKnown.Remove(key); s.WatchSettings.Remove(key); });

@@ -1,65 +1,85 @@
 namespace BotHead;
 
-internal sealed record Choice(ResourceItem? ResourceItem, string Status, string Explanation, MachineMeters Meter)
+internal sealed record Choice(ResourceItem? ResourceItem, string Status, string Explanation, MachineMeters Meter,Reading? Sample=null)
 {
     internal bool Found => ResourceItem != null;
     internal object Reply(ResourceBook book)
     {
         if (ResourceItem is not { } s) return new { available = false, eligible = false, status = Status, reason = Explanation };
         var a = book.Rule(s);
-        var measured = book.Observed.GetValueOrDefault(s.Key);
-        bool fresh = ResourceBook.Fresh(a, Now);
+        var link = book.Connections.GetValueOrDefault(s.Key);
+        var measured = Sample ?? book.Observed.GetValueOrDefault(s.Key);
+        bool fresh = ResourceBook.Fresh(a, Now) && link == null;
         bool live = measured?.Fresh == true && measured.At >= a.AsOf && measured.Left != null;
         bool ready = s.Local && !s.Custom && Meter.Fresh;
+        bool workflow = book.Workflow(s);
         return new
         {
-            available = ready, eligible = true, status = Status, reason = Explanation, route = a.Revision, name = s.Name,
-            local = s.Local, channel = s.Channel, s.Fee, unit = ResourceBook.Unit(s),
+            available = ready && workflow, eligible = true, workflow, status = Status, reason = Explanation, route = a.Revision, name = s.Name,
+            local = s.Local, channel = link?.Channel ?? s.Channel, s.Fee, unit = link==null?ResourceBook.Unit(s):link.Path.Unit,
+            connection=link==null?null:new{link.Recipe.Id,link.Path.Via,link.Path.Target,link.Path.Read,link.CheckedAt,link.Plan,
+                accountBound=link.AccountKey!=null,check=ConnectionTool.ReadingTicket(book,s),
+                refresh=ConnectionCatalog.Next(link.Recipe.Id,link.Path,link.AccountKey!=null)},
             balance = live ? measured!.Left : fresh ? a.Left : null, priority = book.Rank(s),
             observedAt = live ? measured!.At : fresh ? (long?)a.AsOf : null,
-            source = live ? measured!.Source : fresh ? a.Source : null, requiresReview = !ready,
+            source = live ? measured!.Source : fresh ? a.Source : null, requiresReview = !workflow,
             measurement = measured?.Fresh == true ? measured : null,
-            access = ResourceAccess.Method(s), site = s.Site==null ? null : ResourceWeb.Address(s),
+            access = link==null?ResourceAccess.Method(s):ConnectionCatalog.How(link.Recipe.Id,link.Path),
+            site = s.Site==null || link?.Path.Via is "mcp" or "cli" ? null : ResourceWeb.Address(s),
             conditions = s.Guidance,
             browser = ResourceWeb.Direct(s) ? "default" : null,
             browserUse = ResourceWeb.Direct(s) ?
-                "优先复用已打开的标签页。用当前客户端已有的浏览器插件或 Computer Use 操作。没有对应网页时用 resource_use 的 open 与 route。登录交给本人，上传、提交或花费须有相应授权。" : null,
+                "用当前客户端的浏览器操作已登录的页面，优先复用已有标签。登录交给本人。" : null,
             executable = s.Key == "colab" ? Quotas.Program("colab.exe") : null,
             hardware = s.Local && !s.Custom && Meter.Fresh ? Meter.Data(s.Key == "drive-c") : null,
-            note = ready ? "可在原生线程使用本机工具。长任务可先预约，结束释放。" :
-                "可选入口。联网、上传或扣费需另获许可。未查得余额不等于免费。"
+            note = !workflow ? "仅核对，未授予工作流使用权限。未知余额不等于免费。" :
+                ready ? "可在原生线程使用本机工具。长任务可先预约，结束释放。" :
+                link==null ? "先核对当前入口和用量。"+ResourcePolicy.WorkflowScope :
+                "用本次 check 做 resource_check once，canUse=true 即可按用途使用，无需重复授权。"
         };
     }
 }
 
 internal static class ResourcePolicy
 {
-    const string unavailable = "没有符合条件的入口。请回到本机资源页核对。";
-    internal static Choice Recommend(ResourceBook book, string kind, bool allowOnline, MachineMeters meter, string? label = null)
+    internal const string WorkflowScope="按原用途使用现有额度，无需再问。不换号、不额外付费或扩大共享。";
+    const string unavailable = "没有符合条件的入口。仅用户明确添加新资源时才用 resource_check inspect 核实，再用 resource_connect add。";
+    internal static Choice Recommend(ResourceBook book, string kind, bool allowOnline, MachineMeters meter, string? label = null,
+        ResourceVault? observations=null)
     {
         string? waiting = null;
         bool spent = false;
         foreach (var s in book.All.Where(s => (allowOnline || s.Local) && book.Enabled(s)
-            && s.Kinds.Contains(kind) && (label==null || s.Name.Equals(label.Trim(),StringComparison.OrdinalIgnoreCase))).OrderBy(book.Rank))
+            && s.Kinds.Contains(kind) && (label==null || s.Name.Equals(label.Trim(),StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(book.Workflow).ThenBy(book.Rank))
         {
             var a = book.Rule(s);
+            var link=book.Connections.GetValueOrDefault(s.Key);
+            if(link?.Issue!=null)
+            {
+                waiting??=ConnectionCatalog.ShortIssue(link.Issue)+"。请在原对话用 resource_check 的 once 重新核实。";
+                continue;
+            }
             if (book.Occupied(s) || s.Key == "workstation" && (!meter.Fresh || meter.Heavy)
                 || s.Key == "drive-c" && (!meter.Fresh || meter.DiskFree is null or <= 0))
             {
                 waiting ??= book.Occupied(s) ? "资源已有申请或被标记占用，请等它释放。" :
-                    s.Key == "workstation" && meter.Fresh && meter.GpuClients > 0 ? "本机仍有显卡计算进程，暂不安排。" :
+                    s.Key == "workstation" && meter.Fresh && meter.ClientsBusy ? meter.ComputeStatus + "。" :
                     meter.Heavy && s.Key == "workstation" ? "本机负载较高或显存不足，请稍后再试。" : "硬件状态待核对，暂不安排。";
                 continue;
             }
-            var read = book.Observed.GetValueOrDefault(s.Key);
-            if (read?.Depleted == true || a.Left == 0 && !(read?.Fresh == true && read.At > a.AsOf && read.Left > 0))
+            // Retain the saved generation when issuing a check ticket. A recent
+            // one-off observation may supersede it for display and availability.
+            var read = observations?.Current(book,s.Key) ?? book.Observed.GetValueOrDefault(s.Key);
+            if (read?.Depleted == true || link==null && a.Left == 0 && !(read?.Fresh == true && read.At > a.AsOf && read.Left > 0))
                 { spent = true; continue; }
-            var why = s.Local ? "符合本机优先顺序。" :
+            var why = link!=null ? (read?.Fresh==true ? link.Result(read)+"。":"已记住用法，读数需要更新。")+"使用前在当前对话重新核对。" :
+                s.Local ? "符合本机优先顺序。" :
                 s.Key == "cloud" ? "只核对开发者权益，不调用计费 API。" :
                 read?.Fresh==true && (read.Left!=null || read.Windows!=null) ? "已取得近期官方数据。执行前仍需核对用量。" :
                 ResourceBook.Fresh(a, Now) ? "余额来自用户记录，执行前核对费用。" :
                 "可查询入口，额度未知，不得自动消费。";
-            return new(s, s.Local && !s.Custom ? "ready" : "review", (waiting == null ? "" : waiting + " ") + why, meter);
+            return new(s, s.Local && !s.Custom ? "ready" : book.Workflow(s)?"verify":"review", (waiting == null ? "" : waiting + " ") + why, meter,read);
         }
         return waiting != null ? new(null, "wait", waiting, meter) :
             spent ? new(null, "limit", "可选资源的记录余额不足，暂不安排。", meter) :

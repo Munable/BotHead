@@ -13,6 +13,7 @@ internal sealed partial class Maintenance
 
     string? Blocked(ServiceOrder order)
     {
+        if(studio.Hub?.Occupied==true) return "等待资源任务结束";
         bool own = order.Owner == studio.Identity.Key;
         var jobs = studio.Store.Read(s => s.Jobs.Values.Where(j => j.Busy).ToArray());
         bool busy = jobs.Any(j => j.Request.Client == order.Client || j.Request.Exclusive);

@@ -13,6 +13,7 @@ internal sealed record Reading(string Status, string Text, string Source, long A
     decimal? Left = null, decimal? Rate = null, int? Running = null, WindowLimit[]? Windows = null)
 {
     internal bool Fresh => Status == "read" && Now - At is >= 0 and < 900_000;
+    internal bool UsageFresh => Status=="read" && Now-At is >=0 and <60_000;
     internal bool Depleted => Fresh && (Left == 0 || Windows is { Length: > 0 } &&
         Windows.GroupBy(w => w.Group).All(g => g.Any(w => w.Percent == 0)));
     internal static Reading No(string reason, string source = "") => new("unknown", reason, source, Now);

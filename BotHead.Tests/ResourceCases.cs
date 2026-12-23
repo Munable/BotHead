@@ -36,8 +36,24 @@ internal static partial class Tests
             Check(samples==0, "a chat cannot trigger a disabled hardware sensor");
             Set("workstation", order:4);
             Check(Find(online:true).Str("route") != route && Find().Str("status") == "ready", "preferred local candidate");
+            Check(!Find().Flag("available") && Find().Flag("requiresReview") && !Find().Flag("workflow"),
+                "idle hardware alone does not authorize a local workflow");
+            vault.Change(b=>b.Set(b.Find("workstation")!,b.Rules["workstation"] with{Workflow=true}));
+            Check(Find().Flag("available") && !Find().Flag("requiresReview"),"explicitly enabled local hardware needs no review");
+            vault.Change(b=>b.Set(b.Find("workstation")!,b.Rules["workstation"] with{Workflow=false}));
             meter = meter with { Load=0, GpuClients=1 };
-            Check(Find().Str("status")=="wait" && Find(online:true).Str("route")==route,"idle sample with external GPU client still holds device");
+            Check(Find().Str("status")=="wait" && Find(online:true).Str("route")==route,"one idle sample with an external GPU client still holds device");
+            var quiet = meter with {At = Now - 2000};
+            Check(meter.After(meter).Heavy && meter.After(quiet with {At=meter.At-20_000}).Heavy,
+                "cached and expired samples cannot confirm low GPU load");
+            Check(meter.After(quiet with {Load=85}).Heavy && meter.After(quiet with {GpuClients=2}).Heavy &&
+                meter.After(quiet with {Gpu="another"}).Heavy,"activity or context changes reset the low-load check");
+            meter = meter.After(quiet);
+            Check(!meter.Heavy && Find().Str("status")=="ready" && Find(online:true).Str("route")!=route,
+                "a resident low-load GPU client does not force local work to the cloud");
+            Check((meter with {Load=20}).Heavy && (meter with {VideoFree=5999}).Heavy &&
+                (meter with {Cpu=95}).Heavy && (meter with {Load=null}).Heavy &&
+                (meter with {VideoTotal=null}).Heavy,"pressure and missing measurements still hold the device");
             meter = meter with { GpuClients=0, At=Now-21_000 };
             Check(Find().Str("status")=="wait","stale hardware sample not offered");
             meter = meter with { At=Now };

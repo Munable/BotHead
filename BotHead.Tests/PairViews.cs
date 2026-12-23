@@ -48,6 +48,10 @@ internal static partial class Tests
         long ms = 90521;
         var pair = new Pairing("东侧美术机", "STUDIO-ART", "192.168.50.20", "A2B7 3890 F01D", new string('E', 64)) { Remaining = () => ms };
         var view = new PairReview(pair, null, _ => throw new Exception("不会配对"), () => { });
+        var identity=new PairReview(pair,null,_=>{},()=>{},identityOnly:true);
+        var firstPair=Mount(identity.Content,500);
+        Check(identity.Selection==new Access() && !Elements(firstPair).OfType<CheckBox>().Any() &&
+            Has(firstPair,pair.Code) && Has(firstPair,"仅确认身份"),"固定主机配对不授予原生工作、维护和键鼠权限");
         var card = Mount(view.Content, 500);
         Paint(card, "pair-review");
         var checks = Elements(card).OfType<CheckBox>().ToArray();

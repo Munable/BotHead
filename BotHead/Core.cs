@@ -106,9 +106,12 @@ internal static class Util
     }
 }
 internal record Access(bool Jobs = false, bool View = false, bool Control = false, bool Maintain = false, bool Updates = false);
-internal record Friend(string Id, string Name, string Address, Access Grant, string MachineName);
+internal record Friend(string Id, string Name, string Address, Access Grant, string MachineName)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] public bool PendingDiscovery {get;init;}
+}
 internal record Project(string Key, string Root, string AgyProject = "", string CodexProject = "");
-internal record Offer(string Id, string Name, string Address, long Seen);
+internal record Offer(string Id, string Name, string Address, long Seen, string Role = "");
 internal record Reference(string Name, string Sha256, byte[] Body);
 internal record Ticket(string Key, string Project, string Title, string Goal, string Client = "codex", string Mode = "default",
     string Model = "", bool Exclusive = true, string Parent = "", Reference[]? Files = null, string[]? Tools = null);
@@ -137,7 +140,7 @@ internal record Job(string Id, string Owner, Ticket Request, string State, strin
         _ => State
     };
 }
-internal record Outgoing(string Peer, string Id, string Digest, string State, string Title, long Updated, Job? Snapshot = null);
+internal record Outgoing(string Peer, string Id, string Digest, string State, string Title, long Updated, Job? Snapshot = null, string Origin = "");
 internal record Remembered(Device Last, long Seen);
 internal sealed class Ledger
 {

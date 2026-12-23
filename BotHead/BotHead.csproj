@@ -7,14 +7,17 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>BotHead</AssemblyName>
-    <Version>0.8.3</Version>
+    <Version>0.9.7</Version>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <ApplicationIcon>BotHead.ico</ApplicationIcon>
     <Product>BotHead 机器脑壳</Product>
-    <Description>局域网工作室</Description>
+    <Description>在主机 AI 中使用自己的设备与云端资源</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <DebugType>embedded</DebugType>
     <DebugType Condition="'$(PublishSingleFile)'=='true'">none</DebugType>
+    <!-- An MCP session can outlive an in-place desktop upgrade. Don't load
+         assemblies lazily from a filename a later install can replace. -->
+    <IncludeAllContentForSelfExtract Condition="'$(PublishSingleFile)'=='true'">true</IncludeAllContentForSelfExtract>
     <SatelliteResourceLanguages>zh-Hans;en</SatelliteResourceLanguages>
     <DefineConstants Condition="'$(LabBuild)'=='true'">$(DefineConstants);BOTHEAD_LAB</DefineConstants>
   </PropertyGroup>
@@ -28,6 +31,12 @@
     </Content>
     <PackageReference Include="LibGit2Sharp" Version="0.32.0" />
     <PackageReference Include="Google.Apis.Auth" Version="1.80.0" />
+    <EmbeddedResource Include="../LICENSE;../THIRD_PARTY.md;../licenses/*.md;../licenses/*.txt">
+      <LogicalName>Terms/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="../adapters/Setup.ps1;../adapters/colab/requirements.txt;../tools/Update-BotHead.ps1;../tools/Update.cmd">
+      <LogicalName>LocalAdapters/%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="BotHead.ico;TrayWatching.ico;TrayControl.ico;TrayPaused.ico" />
   </ItemGroup>
   <ItemGroup Condition="'$(LabBuild)'!='true'">

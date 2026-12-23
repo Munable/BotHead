@@ -8,28 +8,36 @@ internal sealed partial class ResourceWindow
 {
     void InventoryView()
     {
-        cards.Children.Add(PageTitle("资源与额度","开关决定 AI 能看到什么。点击资源名称调整优先级和额度。",
-            Primary("添加资源",Add).WithIcon("\uE710","OnAccent",13)));
+        if(training){StationInventory();return;}
+        ConnectionView(IsStation?StationInventory:null);
+    }
+    void OtherResources()
+    {
+        cards.Children.Add(Heading("其他资源",LinkButton("添加自定义资源",Add)));
+        cards.Children.Add(Text("添加或开启即允许工作流按用途使用现有额度，不包含额外付费。",13,"Sub",false,true));
         void GroupRows(IEnumerable<ResourceItem> entries)
         {
             var list=Stack();
-            foreach(var s in entries)
+            foreach(var s in entries.Where(x=>!book.Enabled(x) && !book.Connections.ContainsKey(x.Key)))
             {
                 if(list.Children.Count>0)list.Children.Add(Rule().Space(51));
                 list.Children.Add(Line(s));
             }
+            if(list.Children.Count==0)return;
             var box=Surface(list,0);
             box.Padding=new Thickness(narrow?12:16,1,narrow?12:16,1);
             cards.Children.Add(box);
         }
-        cards.Children.Add(Docked(LinkButton("占用与记录",ActivityLog).DockAt(Dock.Right),Text("这台电脑",16,"Ink",true)).Space(0,0,0,8));
-        GroupRows(ResourceBook.Stock.Where(x=>x.Local));
+        if(ResourceBook.Stock.Any(x=>x.Local && !book.Enabled(x))){
+            cards.Children.Add(Heading("这台电脑"));
+            GroupRows(ResourceBook.Stock.Where(x=>x.Local));
+        }
         cards.Children.Add(Heading("Google AI Ultra",LinkButton(book.UltraHidden?"恢复显示":"管理订阅",Plan)));
         if(!book.UltraHidden) GroupRows(ResourceBook.Stock.Where(ResourceBook.IsUltra));
         else cards.Children.Add(Text("已全部关闭。恢复后仍需逐项选择。",13,"Sub"));
-        if(book.Added.Count>0)
+        if(book.Added.Any(x=>!book.Enabled(x) && !book.Connections.ContainsKey(x.Key)))
         {
-            cards.Children.Add(Heading("我的资源"));
+            cards.Children.Add(Heading("其他已登记的资源"));
             GroupRows(book.Added.OrderBy(book.Rank));
         }
         cards.Children.Add(Text("网页沿用默认浏览器的登录状态。打开网页不会自动提交或扣费。",12,"Sub",false,true).Space(0,16,0,6));
@@ -52,6 +60,7 @@ internal sealed partial class ResourceWindow
             var a=book.Rule(s);
             string reading=SourceLabel(s);
             if (s.Key=="workstation") reading=meter.Fresh ? meter.Card+"   ·   "+meter.Thermal : "正在读取处理器和显卡";
+            if (IsStation && s.Key=="workstation" && Engine.Plan.Protect)reading="主机保护中，不接重活   ·   "+reading;
             if (s.Key=="drive-c") reading=meter.Fresh ? "系统盘可用 "+MachineMeters.Space(meter.DiskFree) : "读取容量";
             if (s.Custom) reading=s.Site!=null ? new Uri(s.Site).IdnHost+"   ·   默认浏览器" : s.Guidance??s.Fee;
             var text=(book.Occupied(s)?"已占用   ·   ":"")+reading;
@@ -65,9 +74,9 @@ internal sealed partial class ResourceWindow
         item.ToolTip="查看详情、优先级与使用条件";
         AutomationProperties.SetName(item,"编辑 "+s.Name);
         var sw=Switch(on,s.Name,()=>Toggle(s,on));
-        sw.ToolTip=on?"关闭后 AI 看不到这项资源":"允许本机 AI 按需查询，不会启动任务或付款";
+        sw.ToolTip=on?"停用后工作流无法继续使用":"允许本机工作流按用途使用现有额度";
         var actions=Row();
-        if(on) actions.Children.Add(Text("优先 "+book.Rank(s),12,"Sub").Space(0,0,9));
+        if(on && !(IsStation && s.Key=="workstation" && Engine.Plan.Protect)) actions.Children.Add(Text("优先 "+book.Rank(s),12,"Sub").Space(0,0,9));
         var linked = book.Observed.GetValueOrDefault(s.Key)?.Fresh==true;
         var direct = ResourceWeb.Direct(s) && !vault.Practice;
         var detail=direct ? Small(s.Custom?"打开网页  ↗":"打开官网  ↗",()=>Official(s),"Take") :
@@ -111,7 +120,7 @@ internal sealed partial class ResourceWindow
     }
     static async Task InstallAdapter(string name)
     {
-        string script=Path.Combine(AppContext.BaseDirectory,"adapters","Setup.ps1");
+        string script=Path.Combine(Path.GetDirectoryName(Exe)??AppContext.BaseDirectory,"adapters","Setup.ps1");
         Require(File.Exists(script) && name is "colab" or "media", "请解压整个安装包，保留 adapters 目录。");
         string console=Quotas.Program("pwsh.exe") ?? Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
         using var p=Clients.Child(console,Path.GetDirectoryName(script)!,"-NoProfile","-NonInteractive","-File",script,"-Adapter",name);
@@ -270,19 +279,34 @@ internal sealed partial class ResourceWindow
         var w=Dialog("占用与记录",this,520);
         var list=Stack(Text("占用与记录",20,"Ink",true),
             Hint("预约只记录占用。它会到期释放，提前释放不会停止正在运行的程序。"));
-        var slots=book.Slots.Where(x=>x.Alive).ToArray();
-        if (slots.Length==0)list.Children.Add(Text("当前没有线程预约。",14,"Sub").Space(0,17));
-        foreach (var slot in slots)
+        var entries=Stack();
+        list.Children.Add(entries);
+        long sequence=-1;
+        int active=-1;
+        void Refresh()
         {
-            var end=ActionButton("释放",async()=>
+            int current=PendingActivity(book);
+            if(sequence==book.Sequence && active==current)return;
+            sequence=book.Sequence;
+            active=current;
+            entries.Children.Clear();
+            var slots=book.Slots.Where(x=>x.Alive).ToArray();
+            if(slots.Length==0)entries.Children.Add(Text("当前没有线程预约。",14,"Sub").Space(0,17));
+            foreach(var slot in slots)
             {
-                await Task.Run(()=>ResourceSlots.Release(vault,slot.Id));w.Close();await RefreshStudio(true);
-            });
-            list.Children.Add(Surface(Docked(end.DockAt(Dock.Right),
-                Stack(Text(book.Find(slot.Key)?.Name??"资源",14,"Ink",true),Hint(When(slot.Until,true)+" 到期"))),12).Space(0,10));
+                var end=ActionButton("释放",async()=>
+                {
+                    await Task.Run(()=>ResourceSlots.Release(vault,slot.Id));w.Close();await RefreshStudio(true);
+                });
+                entries.Children.Add(Surface(Docked(end.DockAt(Dock.Right),
+                    Stack(Text(book.Find(slot.Key)?.Name??"资源",14,"Ink",true),Hint(When(slot.Until)+" 到期"))),12).Space(0,10));
+            }
+            foreach(var slip in book.Work.Take(24))entries.Children.Add(TaskRow(slip).Space(0,8));
+            if(book.Work.Count>24)entries.Children.Add(Small("全部记录",History,"Take").Space(0,10));
         }
-        foreach(var slip in book.Work.Take(24))list.Children.Add(TaskRow(slip).Space(0,8));
-        if(book.Work.Count>24)list.Children.Add(Small("全部记录",History,"Take").Space(0,10));
-        w.Content=Scroll(list.Space(21,21,21,21));w.ShowDialog();
+        Refresh();
+        w.Content=Scroll(list.Space(21,21,21,21));
+        var timer=Timer(1000,Refresh);
+        try{w.ShowDialog();}finally{timer.Stop();}
     }
 }

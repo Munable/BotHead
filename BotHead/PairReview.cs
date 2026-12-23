@@ -27,7 +27,7 @@ internal sealed class PairReview
         counter.Foreground = Brush(left <= 20000 ? "Amber" : "Green");
         return Approve.IsEnabled = left > 0;
     }
-    internal PairReview(Pairing pair, Access? before, Action<Access> save, Action cancel, bool compact = false)
+    internal PairReview(Pairing pair, Access? before, Action<Access> save, Action cancel, bool compact = false, bool identityOnly=false)
     {
         peer = pair;
         editing = before != null;
@@ -71,7 +71,7 @@ internal sealed class PairReview
             grants.Children.Add(check.Space(child ? 24 : 0, compact ? 3 : 6, 4, compact ? 3 : 6));
             return check;
         }
-        jobs = Item("接收对方发来的工作", "仅在已关联项目中执行，按发起方核对任务。", before?.Jobs ?? true);
+        jobs = Item("接收对方的原生 AI 委派", "仅在已关联项目中执行，按发起方核对任务。", before?.Jobs ?? !identityOnly);
         video = Item("允许观看本机画面", "对方可只读查看正在显示的画面。", before?.View ?? false);
         control = Item("允许接管本机键鼠", "包含观看画面，接管后可操作整台电脑。", before?.Control ?? false, true);
         var extra = Btn("", () => { }, "Quiet");
@@ -127,14 +127,19 @@ internal sealed class PairReview
         var buttons = Row(Cancel, Approve.Space(10));
         buttons.HorizontalAlignment = HorizontalAlignment.Right;
         var foot = Stack(Rule().Space(0, compact ? 5 : 9), summary.Space(0, compact ? 4 : 9), buttons.Space(0, compact ? 6 : 13));
-        Content = Docked(heading.DockAt(Dock.Top), foot.DockAt(Dock.Bottom), Scroll(grants)).Space(23, compact ? 10 : 17, 23, compact ? 12 : 21);
+        if(identityOnly)
+        {
+            summary.Text="配对仅确认身份。请在执行端设置中指定主机，再选择要提供的能力。";
+            Content=Stack(heading,foot).Space(23,16,23,18);
+        }
+        else Content = Docked(heading.DockAt(Dock.Top), foot.DockAt(Dock.Bottom), Scroll(grants)).Space(23, compact ? 10 : 17, 23, compact ? 12 : 21);
         Refresh();
     }
     internal static Access? Show(Window owner, Pairing pair, Access? before)
     {
         Access? result = null;
         var window = Dialog(before == null ? "核对设备" : "配对权限", owner, 520);
-        var view = new PairReview(pair, before, a => { result = a; window.Close(); }, window.Close, window.MaxHeight < 610);
+        var view = new PairReview(pair, before, a => { result = a; window.Close(); }, window.Close, window.MaxHeight < 610,identityOnly:before==null);
         if (!view.Refresh())
             return null;
         window.Content = view.Content;

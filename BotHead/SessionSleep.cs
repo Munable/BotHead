@@ -14,6 +14,7 @@ internal sealed partial class Network
         lock (online)
         {
             Sleeping = true;
+            members.Clear();
             Interlocked.Increment(ref sessionEpoch);
             previous = online.Values.ToArray();
         }

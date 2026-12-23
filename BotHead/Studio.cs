@@ -2,7 +2,7 @@ namespace BotHead;
 
 internal record Device(string Id, string Name, string MachineName, string Build, Access Allowed,
     string[] Projects, bool Reserved, string Controller, string State, Job[] Jobs,
-    CodexInfo Codex, bool CodexWindow, bool Agy, bool AgyWindow, long At, AgyInfo? AntigravityInfo = null, MaintenanceView? ClientsInfo = null, bool SharingPaused = false, long ViewRevision = 0, ProjectHint[]? ProjectHints = null, StatusBatch? Batch = null);
+    CodexInfo Codex, bool CodexWindow, bool Agy, bool AgyWindow, long At, AgyInfo? AntigravityInfo = null, MaintenanceView? ClientsInfo = null, bool SharingPaused = false, long ViewRevision = 0, ProjectHint[]? ProjectHints = null, StatusBatch? Batch = null, StationOffer? Station = null);
 internal sealed partial class Studio : IDisposable
 {
     public readonly Store Store;
@@ -38,13 +38,15 @@ internal sealed partial class Studio : IDisposable
     public event Action? Updated;
     public Func<Task>? StopRequested;
     public Action? ShowRequested;
+    internal Action? OpenStation;
     public Func<string, Task>? ShowController;
-    public Studio(string root, int? loopbackPort = null, IDesktop? testInput = null)
+    internal readonly Station? Hub;
+    public Studio(string root, int? loopbackPort = null, IDesktop? testInput = null, bool? fixedHost = null, int? lanPort = null)
     {
         Store = new(root);
         Previews = new(Store);
         Identity = new(root);
-        Network = new(Store, Identity, loopbackPort ?? Port, loopbackPort.HasValue);
+        Network = new(Store, Identity, loopbackPort ?? lanPort ?? Port, loopbackPort.HasValue);
         foreach (var (key, last) in Store.Read(s => s.LastKnown.ToArray()))
         {
             if (Store.Find(key) == null || last.Last.Id != key)
@@ -72,12 +74,15 @@ internal sealed partial class Studio : IDisposable
         };
         Codex = new(Store, Queue);
         Agy = new(Store, Queue);
-        Power = new(Store, () => Store.Read(s => WorkPower.Working(s.Jobs.Values, Codex.Info, Agy.Info, Now)));
+        if (fixedHost ?? !loopbackPort.HasValue)
+            Hub = new Station(this,gate,stop.Token);
+        Power = new(Store, () => Hub?.Occupied==true || Store.Read(s => WorkPower.Working(s.Jobs.Values, Codex.Info, Agy.Info, Now)));
         Service = new(this, gate);
         Codex.Launched = Agy.Launched = Service.WatchOpened;
         Queue.Launch = Run;
         Queue.NativeWriter = Codex.WriterHeld;
-        Queue.Controlled = () => Control.Busy || ServiceBusy || Service.Busy;
+        Queue.Controlled = () => Control.Busy || ServiceBusy || Service.Busy || Hub?.NativeBlocked==true;
+        Queue.Authorized = id => Hub == null || Hub.NativeFrom(id);
         Queue.ExternalWork = () =>
         {
             var code = Codex.Info;
@@ -91,6 +96,7 @@ internal sealed partial class Studio : IDisposable
                 Control.Release();
             Updated?.Invoke();
         };
+        if(Hub!=null) Network.BeforeForget=Hub.Detach;
         Network.Handle = Handle;
         Network.Closed += link =>
         {
@@ -109,33 +115,59 @@ internal sealed partial class Studio : IDisposable
         };
         Network.Opened += link => _ = Task.Run(() => Observe(link));
     }
+    // Direct-only workers have no reason to start a Codex background
+    // connection, inspect an AI window or watch native conversation locks.
+    // Existing native work continues to be reconciled after a permission change.
+    internal bool NeedsNative => Hub==null || !Hub.ResourceMode && (Hub.Plan.Native || Hub.Plan.Permissions.Control)
+        || Store.Read(s=>s.Jobs.Values.Any(j=>!j.Terminal));
     public void Start(bool outbound = false)
     {
         Store.Note($"BotHead {Util.Version} · {Machine} · {Identity.Key[..10]}");
         Network.Start(outbound);
-        _ = Task.Run(() => Service.Refresh());
+        if(Hub?.ResourceMode==true)Hub.RefreshPrograms();
+        else _ = Task.Run(() => Service.Refresh());
         _ = Task.Run(() => Fire(async () =>
         {
             while (!stop.IsCancellationRequested)
             {
+                if(!NeedsNative)
+                {
+                    await Task.Delay(2400,stop.Token);
+                    continue;
+                }
                 await Agy.Refresh();
                 await Task.Delay(Agy.Info.Available ? 4000 : 8500, stop.Token);
             }
         }, _ => { }));
         _ = Task.Run(() => Fire(async () =>
         {
-            using var wake = new WriterWake();
-            long inventory = 0;
             while (!stop.IsCancellationRequested)
             {
-                long now = Environment.TickCount64;
-                bool full = now >= inventory;
-                if (full)
-                    inventory = now + 60000;
-                await Codex.Refresh(full);
-                await wake.Next(stop.Token);
+                if(!NeedsNative)
+                {
+                    await Task.Delay(2400,stop.Token);
+                    continue;
+                }
+                using var wake = new WriterWake();
+                long inventory = 0;
+                while(!stop.IsCancellationRequested && NeedsNative)
+                {
+                    long now = Environment.TickCount64;
+                    bool full = now >= inventory;
+                    if (full)inventory = now + 60000;
+                    await Codex.Refresh(full);
+                    await wake.Next(stop.Token);
+                }
+                if(!stop.IsCancellationRequested && !NeedsNative)await Codex.Idle();
             }
         }, _ => { }));
+        StartQueues();
+    }
+
+    // Also used by the isolated local trial. Independent of any window,
+    // native AI thread, MCP client or foreground UI timer.
+    internal void StartQueues()
+    {
         _ = Task.Run(() => Fire(async () =>
         {
             while (!stop.IsCancellationRequested)
@@ -147,8 +179,8 @@ internal sealed partial class Studio : IDisposable
                 {
                     if (!Network.Sleeping)
                     {
-                        Service.Tick();
-                        Queue.Tick();
+                        if(Hub?.ResourceMode!=true){Service.Tick();Queue.Tick();}
+                        Hub?.Tick();
                     }
                 }
                 catch (Exception ex) { Store.Note("队列暂停 · " + Short(ex.Message)); }
@@ -162,6 +194,7 @@ internal sealed partial class Studio : IDisposable
         return Store.Read(s =>
         {
             var grant = s.Friends.GetValueOrDefault(key)?.Grant ?? throw new InvalidOperationException("设备已解除配对");
+            if(Hub!=null) grant=Hub.Effective(key,grant);
             return s.SharingPaused ? grant with
             {
                 View = false,
@@ -294,11 +327,11 @@ internal sealed partial class Studio : IDisposable
                         Network.RefreshAlias(link, d);
                     LiveFrames.Trim(link);
                     Cache(id, d);
-                    foreach (var j in d.Jobs.Where(j => j.Owner == Identity.Key))
+                    if(Hub?.ResourceMode!=true)foreach (var j in d.Jobs.Where(j => j.Owner == Identity.Key))
                         Remember(d.Id, j);
                     // A missing historical receipt can take several seconds to read. Never
                     // block the health/permission poll or pile up batches on this connection.
-                    if (reconcile.IsCompleted)
+                    if (Hub?.ResourceMode!=true && reconcile.IsCompleted)
                         reconcile = Fire(() => RecheckReceipts(link, d), _ => Store.Note("历史回执暂时无法核对，稍后重试"));
                     Updated?.Invoke();
                 }
@@ -328,6 +361,13 @@ internal sealed partial class Studio : IDisposable
             allowed = forPeer == null ? new Access(true, !paused, !paused, true, true) : GrantFor(forPeer);
         }
         var reserved = Store.Read(s => s.Reserved);
+        if(Hub?.ResourceMode==true && forPeer!=null)
+        {
+            var shared=Hub.Offer(forPeer);
+            string summary=shared==null?"未开放":shared.Block??(shared.Occupied.Length>0?"使用中":"在线");
+            return new(Identity.Key,Store.Read(s=>s.Alias),Machine,Util.Version,new(),[],shared!=null && reserved,"",
+                summary,[],new("","未开放",false,[],[],[],Now),false,false,false,Now,Station:shared);
+        }
         var controller = Control.Owner;
         var jobs = Store.Read(s => s.Jobs.Values.OrderByDescending(j => j.Created).ToArray());
         var (code, catalog) = Codex.ReadInventory();
@@ -335,6 +375,12 @@ internal sealed partial class Studio : IDisposable
         long at = Now;
         bool installed = Clients.Antigravity != null;
         var state = Availability.Describe(reserved, controller != "", ServiceBusy || Service.Busy, jobs, code, ag, Clients.Codex != null, installed, at);
+        if (Hub?.Occupied==true && !reserved && controller=="") state="占用";
+        var offer=forPeer!=null ? Hub?.Offer(forPeer) : null;
+        if (Hub!=null && forPeer!=null && !allowed.Jobs)
+            return new(Identity.Key,Store.Read(s=>s.Alias),Machine,Util.Version,allowed,[],Hub.IsController(forPeer) && reserved,"",
+                Hub.IsController(forPeer)?state:"未开放",[],new("","未开放",false,[],[],[],at),false,false,false,at,
+                SharingPaused:paused,ViewRevision:revision,Station:offer);
         var list = jobs.Where(j => !j.Terminal).Concat(jobs.Where(j => j.Terminal).OrderByDescending(j => j.Updated).Take(30)).Select(j =>
             forPeer == null || allowed.Jobs && forPeer == j.Owner ? j : j with
             {
@@ -361,11 +407,11 @@ internal sealed partial class Studio : IDisposable
         var hints = allowed.Jobs ? projects.Select(p => catalog.Describe(p, at)).ToArray() : Array.Empty<ProjectHint>();
         return new(Identity.Key, Store.Read(s => s.Alias), Machine, Util.Version, allowed,
             projects.Select(p => p.Key).ToArray(), reserved, controller, state,
-            list, code, Clients.IsOpen("codex"), installed, Clients.IsOpen("antigravity"), at, ag, Service.Status(forPeer), paused, revision, hints);
+            list, code, Clients.IsOpen("codex"), installed, Clients.IsOpen("antigravity"), at, ag, Service.Status(forPeer), paused, revision, hints, Station:offer);
     }
     async Task Run(Job job)
     {
-        Require(Store.Find(job.Owner)?.Grant.Jobs == true, "接单权限已撤销");
+        Require(GrantFor(job.Owner).Jobs, "接单权限已撤销");
         Require(Store.Read(s => s.Projects.GetValueOrDefault(job.Request.Project)?.Root) == job.Root && Directory.Exists(job.Root), "项目映射已改变");
         if (job.Request.Client == "codex")
             await Codex.Start(job);
@@ -376,6 +422,8 @@ internal sealed partial class Studio : IDisposable
     {
         string key = link.Peer.Id;
         Require(Network.Get(key) == link, "连接已失效");
+        if(Hub?.ResourceMode==true)
+            Require(op=="status" || op.StartsWith("work.",StringComparison.Ordinal),"只支持资源状态和已开放的程序。");
         if (op == "release")
         {
             // Releasing this session’s exact token requires no new privilege.
@@ -386,6 +434,10 @@ internal sealed partial class Studio : IDisposable
             };
         }
         var a = GrantFor(key);
+        if (Hub!=null && op.StartsWith("work.",StringComparison.Ordinal))
+            return await Hub.Handle(key,op,data);
+        if (Hub!=null && op is not ("status" or "receipt" or "viewStopped" or "controlEnded"))
+            Require(Hub.IsController(key),"只接受本机指定的主机。");
         switch (op)
         {
             case "status":
@@ -411,6 +463,7 @@ internal sealed partial class Studio : IDisposable
                     now = Now
                 };
             case "submit":
+                Require(a.Jobs,"未开放原生 AI。");
                 return Queue.Receive(key, data.As<Ticket>());
             case "query":
                 Require(a.Jobs, "未授权查询工作详情");
@@ -533,13 +586,13 @@ internal sealed partial class Studio : IDisposable
     {
         peers ??= ReadPeers();
         long when = at ?? Now;
-        return peers.Select(p => TargetMatch.Evaluate(p.Peer, p.Status.Last, p.Status.Fresh(when), criteria)
+        return peers.Where(p=>Hub==null || Hub.CanSend(p.Peer.Id) && p.Status.Last?.Station!=null).Select(p => TargetMatch.Evaluate(p.Peer, p.Status.Last, p.Status.Fresh(when), criteria)
                 with
         {
             Confirmed = p.Status.Confirmed,
             Session = p.Status.Link?.Session ?? ""
         })
-            .OrderByDescending(m => m.Eligible).ThenBy(m => m.Priority).ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
+            .OrderByDescending(m => m.Eligible).ThenBy(m=>Hub?.Plan.Rank(m.Id)??0).ThenBy(m => m.Priority).ThenBy(m => m.Id, StringComparer.Ordinal).ToArray();
     }
     public Link Select(string machine, string? project = null, string client = "codex", string mode = "default", string model = "", string[]? tools = null)
     {
@@ -548,7 +601,7 @@ internal sealed partial class Studio : IDisposable
             var all = Network.Online;
             Require(!string.IsNullOrWhiteSpace(project), "自动选机需要指定项目键");
             var criteria = new MatchSpec(project!, client, mode, model, tools);
-            var peers = all.Select(l => (Peer: l.Peer, Status: Observation(l.Peer.Id))).Where(p => p.Status.Link != null).ToArray();
+            var peers = all.Select(l => (Peer: l.Peer, Status: Observation(l.Peer.Id))).Where(p => p.Status.Link != null && (Hub==null || Hub.CanSend(p.Peer.Id))).ToArray();
             var found = Candidates(criteria, peers).FirstOrDefault(m => m.Eligible);
             var choice = found == null ? null : peers.First(p => p.Peer.Id == found.Id).Status.Link;
             return choice?.Live == true ? choice : throw new InvalidOperationException("没有已确认空闲且匹配的电脑，未发送。用 bothead_status 加项目键核对原因");

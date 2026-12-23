@@ -8,6 +8,7 @@ internal readonly record struct PeerObservation(Link? Link, Device? Last, long C
     internal const int ValidMs = 9000;
     public long Age(long at) => Confirmed <= 0 || at < Confirmed ? -1 : at - Confirmed;
     public bool Fresh(long at) => Current && Last != null && Link?.Live == true && Age(at) is >= 0 and < ValidMs;
+    internal string ConnectionLabel(long at) => Fresh(at) ? "已连接" : Link?.Live==true ? "等待确认" : "离线";
     public bool Watchable(long at) => Fresh(at) && Last is { Allowed.View: true, SharingPaused: false } d &&
         Link?.AwaitingViewStatus(d.ViewRevision) == false;
 }

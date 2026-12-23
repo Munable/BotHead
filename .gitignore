@@ -30,6 +30,8 @@ bh-lab-*/
 *.token
 *.pem
 *.pdb
+*.personal
+*.dpapi
 *.exe
 *credentials*.json
 client_secret*.json

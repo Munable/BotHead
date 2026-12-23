@@ -110,6 +110,9 @@ internal static partial class Tests
         }, false, false, true, false) == null, "故障恢复允许重新打开客户端");
         Check(Integration.Parse("antigravity", @"bothead  stdio enabled  C:\Program Files\BotHead\BotHead.exe --mcp").State == "moved", "识别含空格的旧入口");
         Check(Integration.Parse("antigravity", "another stdio enabled executable").State == "missing", "保留其他工具");
+        Check(Integration.Parse("antigravity", @"bothead stdio enabled C:\Apps\BotHead.exe --mcp-full") is {State:"manual",Full:true} &&
+            !Integration.Parse("codex", """{"name":"bothead","transport":{"type":"stdio","command":"BotHead.exe","args":["--mcp-full"]}}""").CanRegister,
+            "保留手工选择的完整入口与原生客户端逐项授权");
         Check(!Integration.Parse("codex", """{"name":"bothead","transport":{"type":"http"}}""").CanRegister, "不覆盖用户已有的同名 MCP");
         Check(!Integration.Parse("codex", """{"name":"bothead","enabled":false,"transport":{"type":"stdio","command":"BotHead.exe","args":["--mcp"]}}""").CanRegister, "不会重新启用手动停用的服务");
         var store = new Store(Path.Combine(temp, "pause"));

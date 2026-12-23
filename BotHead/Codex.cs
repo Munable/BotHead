@@ -159,6 +159,20 @@ internal sealed class Codex : IDisposable
         }, 35);
         return result["data"]!.AsArray().Where(n => n?["tools"] is JsonObject o && o.Count > 0).Select(n => n.Str("name")).ToArray();
     }
+    internal async Task Idle()
+    {
+        await opening.WaitAsync();
+        try
+        {
+            if(!active.IsEmpty)return;
+            var previous=rpc;
+            rpc=null;
+            previous?.Dispose();
+            Info=new("","未开放原生 AI",false,[],[],[],0);
+            Inventory=new([],0);
+        }
+        finally {opening.Release();}
+    }
     public async Task Refresh(bool full)
     {
         await refreshing.WaitAsync();

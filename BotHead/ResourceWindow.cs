@@ -58,7 +58,7 @@ internal sealed partial class ResourceWindow : Window
         b.Width = 49;
         b.Height = 38;
         b.Padding = new(2);
-        b.ToolTip = on ? "关闭后，BotHead 不再向工作 AI 提供这项资源" : "允许 AI 查询和提请使用，执行前仍需你确认";
+        b.ToolTip = on ? "关闭后，BotHead 不再向工作 AI 提供这项资源" : "允许工作流按用途使用现有额度";
         AutomationProperties.SetName(b, label + (on ? "，已开启，点击关闭" : "，已关闭，点击开启"));
         b.Content = new Border
         {
@@ -79,16 +79,23 @@ internal sealed partial class ResourceWindow : Window
         grid.Children.Add(second);
         return grid;
     }
-    internal ResourceWindow(ResourceVault vault, bool automatic = true, bool priorLayout = false)
+    readonly Studio? station;
+    readonly Action? advanced;
+    readonly bool training;
+    internal bool IsStation=>station?.Hub!=null;
+    internal ResourceWindow(ResourceVault vault, bool automatic = true, bool priorLayout = false, Studio? station=null, Action? advanced=null, bool training=false)
     {
         this.vault = vault;
+        this.station = station;
+        this.training = training;
+        this.advanced = advanced;
         book = vault.Read();
         if (!vault.Practice && !priorLayout)
         {
             modern = true;
             left = Scroll(cards);
             right = Scroll(side);
-            heartbeat = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            heartbeat = new DispatcherTimer { Interval = TimeSpan.FromSeconds(IsStation?1:3) };
             StudioLayout(automatic);
             return;
         }
@@ -205,7 +212,7 @@ internal sealed partial class ResourceWindow : Window
         int n = book.All.Count(book.Enabled);
         summary.Text = vault.Practice ? "练习环境    ·    余额为示例，电脑状态来自本机。不会修改你的设置。" :
             n == 0 ? "还没有向 AI 开放资源。可以先在右侧练习。" :
-            $"已允许 {n} 项    ·    按任务推荐，使用前由你确认";
+            $"已开启 {n} 项    ·    工作流按授权范围使用资源";
         cards.Children.Clear();
         var machine = Group("这台电脑", Tag("实时状态", "Green", "SuccessSoft"),
             ResourceBook.Stock.Where(s => s.Local), null);
@@ -342,8 +349,9 @@ internal sealed partial class ResourceWindow : Window
             !Confirm("关闭这项资源？", "待确认的申请会失效。已经打开的页面和正在运行的工作需要你自行核对。")) return;
         Edit(b =>
         {
-            Require(b.Enabled(s) == wasOn, "设置已更新，请重试。");
-            b.Set(s, b.Rule(s) with { Enabled = !wasOn });
+            Require(b.Enabled(s) == wasOn && b.Rule(s)==book.Rule(s) && b.Find(s.Key)?.Site==s.Site,
+                "设置已更新，请重试。");
+            b.Set(s, b.Rule(s) with { Enabled = !wasOn, Workflow = !wasOn });
         });
         if (!wasOn && !modern)
         {

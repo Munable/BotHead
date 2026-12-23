@@ -1,55 +1,37 @@
 # BotHead · 机器脑壳
 
-**一个人，一整个 AI 工作室。**
+**在一台电脑上和 AI 对话，让自己的其他电脑处理重活。** 局域网里的程序、硬件占用和已经添加的云服务，在主机上放在一起看。
 
-在 Codex 或 Antigravity 里说清目标。让另一台 Windows 电脑接一个独立任务，让 NAS 记住双方的进展。需要盯一眼时，打开置顶小屏。
+Windows x64 · 0.9.7 开发预览版 · 中文界面 · MIT
 
-[下载 Windows x64 预览版](https://github.com/Munable/BotHead/releases/latest) · [22 秒演示视频](https://github.com/Munable/BotHead/releases/download/v0.8.0/BotHead-0.8-preview.mp4) · [首次使用](docs/START.md) · [接入资源](docs/RESOURCES.md) · [English](docs/EN.md) · [MIT](LICENSE)
+[开始使用](docs/START.md) · [一次短片工作流](docs/EXPERIENCE.md) · [资源状态](docs/RESOURCES.md) · [MCP 与 Token](docs/MCP.md) · [故障恢复](docs/RECOVERY.md) · [构建](docs/BUILD.md) · [English](docs/EN.md)
 
-在发布页选择 **win-x64.zip**。0.8.3 的 Flow、Flow Music 和 Google Cloud 可以直接用默认浏览器打开。升级后重新打开 BotHead，在原生客户端刷新工具。
+![主机上的电脑、程序和云服务，示例数据](docs/images/resources.png)
 
-![BotHead 工作室的双机状态，使用示例数据](docs/images/overview.png)
+## 从哪里开始
 
-截图和视频使用 Windows 客户端渲染的示例数据。我们在两台 Windows 真机和一台 NAS 上验证了文件往返、冲突保留和远端 FFmpeg 封面回传。[查看实测范围](docs/VERIFY.md)。
+本页对应 `main` 的 0.9.7 源码。请先核对[公开下载页](https://github.com/Munable/BotHead/releases)的版本。0.8.x 的界面和连接方式不同。可以[从源码构建](docs/BUILD.md)当前版本。预览版未签名，请核对来源和校验文件。
 
-## 可以直接这样问
+1. 把通用 Windows 包完整解压到常用电脑的固定目录，打开 `BotHead.exe`，点一次「设为主机」。
+2. 在「设置 → 保存个人安装包」导出一份 ZIP，在其他自己的电脑上解压并安装。保持托盘运行，同一私有局域网内自动发现。已有同一份个人安装包的全新电脑也可先安装，再选一台主机。
+3. 在主机「我的资源」找到一台有 Blender 的电脑，点「运行」，选择可信的打包场景和帧范围。在「使用记录」中打开核对过的结果。
 
-> 先看两台电脑的占用。第一台继续做方向 A，不要碰它的输出。在本机尝试方向 B，只共享参考素材和失败经验。
+**个人安装包含有私密凭据，只在自己的电脑间传递。** 公开通用包不携带这份身份。同一 Wi-Fi 上的陌生设备无法直接使用你的电脑。已装过旧版请先看[更新说明](docs/START.md#已有安装)。
 
-> 让剪辑机取一张共享视频的封面，把图带回本机。不需要开另一个模型对话。
+## 在原来的对话里使用
 
-> 把刚才失败的原因记到项目里。下一次开始前，查一下有没有踩过同一个坑。
+在主机的 Codex 或 Antigravity 中保留一个 `bothead --mcp`。资源电脑无需安装 AI 客户端。可以这样开始。
 
-- **原生对话。** 主线程负责分工。工具按需返回状态、文件或简短结论。不会自动群聊，也不会转发整个聊天记录。
-- **个人资源。** 选择 AI 可以看到的硬件、软件和订阅，设置优先级、手动占用或限时预约。默认关闭。
-- **融合工作区。** 每台电脑各用本地副本。共享位置保存 Git 历史、在编文件和项目笔记。可手动同步单个文件，也可开启自动同步。同一个文件冲突时保留两份。
-- **媒体处理。** 在受信任的共享工作区用另一台机器的 FFmpeg 检查媒体或生成一张封面。这个路径无需 LLM。
-- **小屏与接管。** 两端另行配对并授权后，可以看真实画面、接管或交还。远程 AI 派活使用对方自己的客户端和账号，可能消耗其模型额度。
+> 看一下有哪些资源能用。这次只查状态。
 
-## 先让一个项目跑起来
+> 用项目里的 shot.blend 试渲前 3 帧，使用空闲的远端显卡。把结果带回这个项目。
 
-1. 两台 Windows 电脑分别解压整个发行包，打开 **BotHead.exe**。在「原生对话」连接常用客户端，刷新工具或新开对话。
-2. 在「资源与额度」只打开愿意提供的项目。只用本机时，到这里就能试着查一下资源。
-3. 在「融合工作区」分别选独立的本地副本和同一个私有 NAS 或 Windows 共享子目录。两台电脑同名的盘符可能指向不同位置。先用样例文件预览。
-4. 需要委派给另一台电脑的原生 AI 或看屏幕时，另进「小屏与接管」完成配对、项目关联和授权。只用 NAS 协作时可以跳过。
+主机跟踪传输、执行和取回。可以关掉对话，另一条对话也能查到原记录。自动选机只用远端，设备忙时说明原因，断线时等原设备核对。不会自动转到主机或付费云端。
 
-BotHead 自身无需注册、云中转或单独部署服务。局域网功能依赖可信网络和共享权限。启用在线服务时，原生客户端、Google 和可选组件各自处理授权和数据。请务必阅读[安全边界](SECURITY.md)。
+需要 Flow、Colab 或 Google 云盘时，在主机对话里[添加服务](docs/CONNECTIONS.md)。AI 仍用原浏览器、命令行或连接器做事，BotHead 提供已核对的使用方式、权限和最近读数。看不到实时占用时显示未知。普通聊天无需调用 BotHead，模型无需汇报进度。
 
-<details>
-<summary>查看资源、工作区和对话接入界面</summary>
+## 使用范围
 
-![资源权限与查询方式，余额为演示数据](docs/images/resources.png)
-![版本同步与项目笔记，数据为示例](docs/images/workspace.png)
-![连接现有原生应用，状态为示例](docs/images/native.png)
+资源电脑只开放选定的程序操作和硬件读数，可以随时暂停新工作。标准入口不接管远端对话、键鼠、屏幕或命令行。主机工作记录和服务偏好由本机接入的对话共享。只在自己信任的机器、客户端和项目上使用。
 
-</details>
-
-## 本次发布的范围
-
-Windows x64 预览版，中文界面，未签名。没有 macOS 客户端。一个配置同时绑定一个工作区。项目同步按整个变更文件传输，默认上限为每个文件 512 MiB、每个项目 12,000 个文件。请把大缓存、渲染帧和私钥留在工作区外。共享盘里的历史不是加密备份。
-
-Colab 用官方 CLI 查询计算单元。Flow、Flow Music 和 Google Cloud 沿用默认浏览器。原生客户端有浏览器插件或 Computer Use 时，可以复用已打开的网页。你也可以添加自己的常用网址。详见[连接方式与限制](docs/RESOURCES.md)。
-
-[从源码构建与复测](docs/BUILD.md) · [验证范围](docs/VERIFY.md) · [开源组件](THIRD_PARTY.md) · [反馈问题](https://github.com/Munable/BotHead/issues)
-
-*One person. A whole AI studio. Keep your native AI client and put your other PCs to work.*
+[权限与本地数据](SECURITY.md) · [版本验证记录](docs/VERIFY.md) · [第三方许可](THIRD_PARTY.md) · [MIT 许可](LICENSE)

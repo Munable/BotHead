@@ -13,6 +13,7 @@ internal sealed partial class ResourceWindow
 {
     readonly bool modern;
     bool interactive, tryingRoom;
+    int activityCount;
     int page;
     readonly StackPanel navigation = Stack();
     readonly TextBlock footer = Text("",12,"Sub"), notification = Text("",13,"Sub",false,true);
@@ -26,7 +27,7 @@ internal sealed partial class ResourceWindow
     bool HasClient => clients.Values.Any(x => x.State=="current");
     static readonly string[] KnownClients = ["codex","antigravity"];
     static readonly (string Label,string Glyph)[] Sections =
-        [("工作室", "\uE80F"), ("资源与额度","\uE74C"), ("融合工作区","\uE8B7"), ("原生对话","\uE8BD")];
+        [("工作室", "\uE80F"), ("我的资源","\uE74C"), ("融合工作区","\uE8B7"), ("原生对话","\uE8BD")];
 
     static Button Primary(string label, Action act) => Small(label,act,"Positive");
     static TextBlock CopyLine(string text, int size=13, string tone="Sub")
@@ -79,13 +80,14 @@ internal sealed partial class ResourceWindow
     }
     void StudioLayout(bool automatic)
     {
-        Title = "BotHead   ·   工作室";
+        Title = IsStation?"BotHead   ·   工作台":"BotHead   ·   工作室";
         Width = Math.Min(1056, SystemParameters.WorkArea.Width * .94);
         Height = Math.Min(782, SystemParameters.WorkArea.Height * .94);
         MinWidth = 740; MinHeight = 538;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Dark(this);
         interactive = automatic;
+        if(!IsStation && automatic)page=1;
         narrow = Width < 900;
         var mark = new Viewbox { Child=Dashboard.Mark(), Width=31, Height=31 };
         var brand=Row(mark, Text("BotHead",20,"Ink",true).Space(10)).Space(8,0,0,29);
@@ -97,6 +99,7 @@ internal sealed partial class ResourceWindow
             b.Padding=new(11,10,3,10);
             b.Height=41;
         }
+        if(training || IsStation)open.Visibility=Visibility.Collapsed;
         footer.Text = "v"+Util.Version+"    Windows";
         var foot=Stack(open,guide,footer.Space(11,12)).DockAt(Dock.Bottom);
         var rail = new Border { Background=Brush("Back"), BorderBrush=Brush("BorderLine"), BorderThickness=new(0,0,1,0),
@@ -122,13 +125,17 @@ internal sealed partial class ResourceWindow
         heartbeat.Tick += async (_,_)=>await RefreshStudio();
         if(automatic)
         {
-            Loaded += async (_,_)=> { heartbeat.Start(); await RefreshStudio(true); };
+            Loaded += async (_,_)=> {
+                heartbeat.Start(); await RefreshStudio(true);
+            };
             Activated += async (_,_)=>await RefreshStudio();
         }
         Closed+=(_,_)=>{ dead=true; heartbeat.Stop(); };
         PreviewKeyDown+=(_,e)=>
         {
             if(Keyboard.Modifiers!=ModifierKeys.None || e.IsRepeat)return;
+            if(e.Key==Key.Escape && IsStation && showHistory){ReturnHome();e.Handled=true;return;}
+            if(e.Key==Key.Escape && page==(IsStation?0:1) && BackFromConnection()){e.Handled=true;return;}
             if(e.Key==Key.F1){e.Handled=true;StudioGuide();}
             if(e.Key==Key.F5){e.Handled=true;_=RefreshStudio(true);}
         };
@@ -136,11 +143,15 @@ internal sealed partial class ResourceWindow
     }
     void LaunchLan()
     {
+        if(training)return;
+        if (advanced!=null){advanced();return;}
         if (Owner is Dashboard d) { d.Show(); d.WindowState=WindowState.Normal; d.Activate(); Close(); return; }
         Process.Start(new ProcessStartInfo(Exe){ UseShellExecute=false, Arguments="--lan" });
     }
     void Go(int target)
     {
+        if(IsStation && target!=0)showHistory=false;
+        if(page!=target)ResetConnectionView();
         page=target; Toast("");
         RenderStudio();left.ScrollToTop();
         if (interactive) _=RefreshStudio(target==3);
@@ -152,7 +163,7 @@ internal sealed partial class ResourceWindow
         meter=sample;room=state;book=vault.Read();page=target;
         clients.Clear();foreach(var c in connections)clients[c.Key]=c.Value;
         installed=tools; colabPath=hasColab?"colab.exe":null;
-        RenderStudio();
+        RenderStudio();left.ScrollToTop();
     }
     async Task RefreshStudio(bool force=false)
     {
@@ -164,33 +175,36 @@ internal sealed partial class ResourceWindow
             {
                 var b=vault.Read();
                 if (b.Work.Any(w=>ResourcePolicy.Expired(w,Now))) {vault.Change(ResourcePolicy.Expire);b=vault.Read();}
-                return (b,m:MeterReader.Poll());
+                return (b,m:IsStation?Engine.Meters():MeterReader.Poll());
             });
             if(dead)return;
-            bool rebuild=force || sample.b.Sequence!=book.Sequence || !meter.Fresh || !cards.IsEnabled;
+            bool rebuild=force || IsStation && StationChanged() || sample.b.Sequence!=book.Sequence || PendingActivity(sample.b)!=activityCount || !meter.Fresh || !cards.IsEnabled;
             if(sample.b.Folder!=book.Folder) {room=RoomState.Empty;inspected=0;}
             book=sample.b; meter=sample.m; cards.IsEnabled=true;
             if(rebuild)RenderStudio(); else foreach (var read in readings.ToArray())read();
-            if ((force || Now-checkedClients>90_000) && !checking)
+            if (!training && (!IsStation || Engine.HostSelected && !connectingClient) && (force || Now-checkedClients>90_000) && !checking)
                 _=InspectClients();
-            if(book.Folder is StudioFolder f && !tryingRoom && (force || Now-inspected>6500))
+            if(!IsStation && book.Folder is StudioFolder f && !tryingRoom && (force || Now-inspected>6500))
                 _=InspectRoom(f,force);
         }
         catch { if (!dead) {cards.IsEnabled=false;Toast("本机设置暂不可读。已暂停操作，按 F5 重试。",true);} }
         finally {isReading=false;}
     }
     bool checking;
+    internal Func<string,bool,Task<Registration>> CheckRegistration {get;init;}=Integration.Check;
     async Task InspectClients()
     {
         checking=true;checkedClients=Now;
         try
         {
             var tools=await Task.Run(()=> (StudioBoard.Apps(true), Quotas.Program("colab.exe")));
-            var entries=await Task.WhenAll(KnownClients.Select(name=>Integration.Check(name,true)));
+            var entries=await Task.WhenAll(KnownClients.Select(name=>CheckRegistration(name,!IsStation)));
             if (dead)return;
+            var changed=!installed.SequenceEqual(tools.Item1) || colabPath!=tools.Item2 ||
+                KnownClients.Where((name,i)=>clients.GetValueOrDefault(name)!=entries[i]).Any();
             (installed,colabPath)=tools;
             for(int i=0;i<KnownClients.Length;i++)clients[KnownClients[i]]=entries[i];
-            RenderStudio();
+            if(changed)RenderStudio();
         }
         catch {Toast("客户端核对未完成。可以继续查看本机资源。",true);}
         finally {checking=false;}
@@ -213,20 +227,26 @@ internal sealed partial class ResourceWindow
         }
         finally {tryingRoom=false;}
     }
+    static int PendingActivity(ResourceBook resources)=>resources.Work.Count(w=>w.Active)+resources.Slots.Count(x=>x.Alive);
     void RenderStudio()
     {
         if(dead)return;
         readings.Clear();
         // Keep the navigation controls alive across background samples so
         // keyboard focus and an in-progress pointer click survive refreshes.
-        if (navigation.Children.Count>Sections.Length)
-            navigation.Children.RemoveRange(Sections.Length,navigation.Children.Count-Sections.Length);
-        for(int i=0;i<Sections.Length;i++)
+        var sections=IsStation?StationSections():Sections;
+        navigation.Visibility=IsStation && (FirstComputer || !Engine.Plan.Host)?Visibility.Collapsed:Visibility.Visible;
+        activityCount=PendingActivity(book);
+        if(page>=sections.Length)page=0;
+        if (navigation.Children.Count>sections.Length)
+            navigation.Children.RemoveRange(sections.Length,navigation.Children.Count-sections.Length);
+        for(int i=0;i<sections.Length;i++)
         {
-            var index=i; var item=Sections[index]; bool active=page==i;
+            var index=i; var item=sections[index]; bool active=page==i;
             var style=active?"Blue":"Ink";
-            var b=i<navigation.Children.Count ? (Button)navigation.Children[i] : Small(item.Label,()=>Go(index));
-            b.Content=Row(Icon(item.Glyph,16,active?"Blue":"Sub").Space(0,0,11),Text(item.Label,14,style,active));
+            var b=i<navigation.Children.Count ? (Button)navigation.Children[i] : Small(item.Label,()=>{if(IsStation && index==0)ReturnHome();else Go(index);});
+            var label=item.Label;
+            b.Content=Row(Icon(item.Glyph,16,active?"Blue":"Sub").Space(0,0,11),Text(label,14,style,active));
             b.Background=Brush(active?"AccentSoft":"Back");
             b.HorizontalContentAlignment=HorizontalAlignment.Left;
             b.Padding=new Thickness(12,9,4,9);
@@ -234,13 +254,18 @@ internal sealed partial class ResourceWindow
             AutomationProperties.SetName(b,item.Label);
             if (i>=navigation.Children.Count) navigation.Children.Add(b.Space(0,1,0,3));
         }
-        var count=book.Work.Count(w=>w.Active)+book.Slots.Count(x=>x.Alive);
-        if(count>0)
+        var count=activityCount;
+        if(count>0 && !IsStation)
         {
             navigation.Children.Add(Rule().Space(7,14,7,12));
             navigation.Children.Add(Small($"占用与记录   {count}",ActivityLog,"Take"));
         }
         cards.Children.Clear();
+        if(IsStation)
+        {
+            RenderStation();
+            return;
+        }
         switch(page)
         {
             case 1: InventoryView(); break;
@@ -285,22 +310,10 @@ internal sealed partial class ResourceWindow
     }
     void HomeView()
     {
-        int enabled=book.All.Count(book.Enabled);
         string native=string.Join("、",KnownClients.Where(k=>clients.GetValueOrDefault(k)?.State=="current").Select(AppName));
-        cards.Children.Add(PageTitle("工作室",HasClient?$"已连接 {native}。在原生对话里派活，AI 只能查到你开放的资源。":
-            "连接原生对话，再选择 AI 可以使用的资源。",Small("刷新",()=>_=RefreshStudio(true),"Take").WithIcon("\uE72C","Sub",14)));
-        var next = !HasClient ? 3 : enabled==0 ? 1 : book.Folder==null ? 2 : 3;
-        var message = !HasClient ? "从你常用的 AI 开始" : enabled==0 ? "选择要开放的资源" :
-            book.Folder==null ? "让第二台电脑加入" : "现在有哪些电脑可以帮忙？";
-        var sub = !HasClient ? "接入 Codex 或 Antigravity，无需更换聊天窗口。" :
-            enabled==0 ? "开关由你控制。关闭的项目不会发给 AI。" :
-            book.Folder==null ? "选择同一个 NAS 文件夹，项目和简短结论就能互通。" : "复制问法，在 "+native+" 里查看可用算力和占用情况。";
-        var cta = next==3 && HasClient ? "复制问法" : next==3 ? "连接对话" : next==1 ? "选择资源" : "接入工作区";
-        var act=Primary(cta,()=>{if(next==3 && HasClient)CopyPrompt(Prompt());else Go(next);});
-        var strip = Surface(Docked(act.Space(13).DockAt(Dock.Right),
-            Stack(Text(message,17,"Ink",true),Text(sub,13,"Sub",false,true).Space(0,4))),18,"AccentSoft");
-        strip.BorderThickness=new Thickness(0);
-        cards.Children.Add(strip);
+        cards.Children.Add(PageTitle("工作室",HasClient?$"已连接 {native}，在原对话里安排工作。":
+            "先连接常用的 AI，就能在原对话里安排工作。",HasClient?
+            Small("刷新",()=>_=RefreshStudio(true),"Take").WithIcon("\uE72C","Sub",14):Primary("连接对话",()=>Go(3))));
         cards.Children.Add(Heading("电脑", LinkButton("查看资源  →",()=>Go(1))));
         var rows=Stack();
         var current=new ContentControl {HorizontalContentAlignment=HorizontalAlignment.Stretch};
@@ -341,8 +354,5 @@ internal sealed partial class ResourceWindow
             RoundIcon("\uE8B7","Green","SuccessSoft",39).Space(0,0,13).DockAt(Dock.Left),folderLabel)));
         if(book.Slots.Any(x=>x.Alive) || book.Work.Any(w=>w.Active))
             cards.Children.Add(Heading("正在使用",LinkButton("占用与记录  →",ActivityLog)));
-        else
-            cards.Children.Add(Text(enabled>0?$"{enabled} 项资源已开放    ·    AI 会按优先级和占用情况选择。":
-                "你可以只开放本机或单项订阅。选择资源后，不会自动启动工作。",12,"Sub",false,true).Space(1,19));
     }
 }

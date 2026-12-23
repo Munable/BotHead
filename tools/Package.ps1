@@ -14,14 +14,18 @@ try {
     if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Unexpected product version' }
 
     $docs=@('README.md','LICENSE','SECURITY.md','THIRD_PARTY.md',
-        'docs/START.md','docs/BUILD.md','docs/EN.md','docs/VERIFY.md','docs/RESOURCES.md',
-        'docs/images/overview.png','docs/images/resources.png','docs/images/workspace.png','docs/images/native.png',
+        'docs/START.md','docs/BUILD.md','docs/EN.md','docs/VERIFY.md','docs/RESOURCES.md','docs/CONNECTIONS.md','docs/MCP.md','docs/RECOVERY.md',
+        'docs/images/overview.png','docs/images/resources.png','docs/images/worker.png','docs/images/install.png',
+        'docs/images/welcome.png','docs/images/workflow.png','docs/images/trial.png','docs/EXPERIENCE.md',
+        'docs/images/running.png',
+        'docs/images/disconnected.png','docs/images/results.png','docs/images/frames.png',
         'licenses/Apache-2.0.txt','licenses/dotnet-notices.txt','licenses/dotnet.txt','licenses/Extensions-notices.txt',
         'licenses/Json.NET.md','licenses/libgit2.txt','licenses/LibGit2Sharp.md','licenses/SystemManagement-notices.txt',
         'licenses/WindowsDesktop.txt')
     $adapters=@('adapters/Setup.ps1','adapters/colab/requirements.txt')
     $source=@('.editorconfig','.gitignore','build.ps1','docs/开始使用.txt','tools/Resources.cmd',
-        'tools/Computers.cmd','tools/Package.ps1','tools/New-AppIcon.ps1','tools/Test-Resources.cjs',
+        'tools/Package.ps1','tools/New-AppIcon.ps1','tools/Test-Resources.cjs','tools/Test-Dialogue.cjs','tools/Test-Workflow.cjs',
+        'tools/Measure-Mcp.cjs','tools/Measure-Codex.cjs','tools/Update.cmd','tools/Update-BotHead.ps1','tools/Test-Update.ps1',
         'adapters/colab/requirements.in','BotHead/packages.lock.json','BotHead/BotHead.csproj',
         'BotHead.Tests/BotHead.Tests.csproj')+$docs+$adapters
     $source+=@(foreach ($sub in @('BotHead','BotHead.Tests')) {
@@ -78,7 +82,7 @@ try {
     }
 
     $release=@{'BotHead.exe'=$exe.FullName;'BotHead.exe.sha256'=($exe.FullName+'.sha256');'开始使用.txt'='docs/开始使用.txt'}
-    foreach ($cmd in (@('工作室资源.cmd','电脑与小屏.cmd')+$adapters)) { $release[$cmd]=Join-Path $out $cmd }
+    foreach ($cmd in (@('主机工作台.cmd','原位更新.cmd','Update-BotHead.ps1')+$adapters)) { $release[$cmd]=Join-Path $out $cmd }
     foreach ($file in $docs) { $release[$file]=$file }
     $files=@{}
     foreach ($file in $source) { $files[$file]=$file }

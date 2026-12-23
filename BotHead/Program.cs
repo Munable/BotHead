@@ -7,21 +7,16 @@ internal static class Program
     {
         try
         {
+            if(args.Length==0 && StationFiles.Ci.Equals(Path.GetFileName(Exe),DesktopInstall.Installer))
+                return DesktopInstall.Launch();
+            if (args is ["--try"]) return StationExperience.Launch();
             if (args is ["--resource-demo"]) return ResourceWindow.Launch(true);
-            if (args is ["--resources"] || args.Length == 0)
-            {
-                using var worker = new StudioWorker(ResourceVault.Local());
-                return ResourceWindow.Launch();
-            }
             if (args is ["--resource-mcp"])
-            {
-                using var worker = new StudioWorker(ResourceVault.Local());
-                Console.InputEncoding = Console.OutputEncoding = new UTF8Encoding(false);
-                return new ResourceMcp(ResourceVault.Local(), MeterReader.Poll)
-                    .Run(Console.In, Console.Out).GetAwaiter().GetResult();
-            }
+                return Bridge.Mcp(resourceAlias:true).GetAwaiter().GetResult();
             if (args is ["--mcp"])
                 return Bridge.Mcp().GetAwaiter().GetResult();
+            if (args is ["--mcp-full"])
+                return Bridge.Mcp(full:true).GetAwaiter().GetResult();
             if (args is ["--call", var tool, var encoded])
             {
                 Console.OutputEncoding = new UTF8Encoding(false);
@@ -52,7 +47,6 @@ internal static class Program
             }
             return DesktopApp.Launch(args.Contains("--outbound"), args.Contains("--lab-ui"), args.Contains("--tray"));
 #else
-            using var background = new StudioWorker(ResourceVault.Local());
             return DesktopApp.Launch(args.Contains("--outbound"),trayOnly:args.Contains("--tray"));
 #endif
         }
@@ -60,6 +54,9 @@ internal static class Program
         {
             Directory.CreateDirectory(Home);
             File.AppendAllText(Path.Combine(Home, "startup.log"), DateTime.Now + " " + ex + "\n");
+            if(args.Length==0 || args is ["--lan"] or ["--resources"])
+                System.Windows.MessageBox.Show("BotHead 启动失败。请检查当前用户的 BotHead 配置和磁盘空间。\n"+
+                    Short(ex.GetBaseException().Message,160)+"\n日志位置为 "+Path.Combine(Home,"startup.log"),"BotHead");
             return 1;
         }
     }

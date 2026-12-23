@@ -10,6 +10,7 @@ internal sealed class WorkQueue
     public event Action<Job>? StateChanged;
     public Func<bool> Controlled = () => false;
     public Func<bool> ExternalWork = () => false;
+    public Func<string,bool> Authorized = _ => true;
     public Func<string, bool> NativeWriter = _ => false;
     internal const string WriterReason = "原线程仍由 Codex 持有，尚未提交。释放后自动继续，也可以撤回并在原对话中补充";
     readonly Dictionary<string, long> retryAfter = new();
@@ -55,7 +56,7 @@ internal sealed class WorkQueue
         string digest = Digest(t);
         lock (gate)
         {
-            Require(store.Find(owner)?.Grant.Jobs == true, "本机未授权接单");
+            Require(Authorized(owner) && store.Find(owner)?.Grant.Jobs == true, "本机未授权接单");
             if (store.FindJob(id) is Job duplicate)
             {
                 Require(digest == duplicate.Digest, "同一请求编号的内容已改变，原任务保持不变");
@@ -152,7 +153,7 @@ internal sealed class WorkQueue
         {
             var pending = store.FindJob(job.Id);
             Require(pending?.State == "preparing", "任务状态已变化，未提交");
-            Require(store.Find(job.Owner)?.Grant.Jobs == true, "已撤销接单权限");
+            Require(Authorized(job.Owner) && store.Find(job.Owner)?.Grant.Jobs == true, "已撤销接单权限");
             Require(store.Read(s => s.Projects.TryGetValue(job.Request.Project, out var p) && p.Root == job.Root) && Directory.Exists(job.Root), "项目目录发生变化");
             string? reason = store.Read(s => s.Reserved) ? "已留给本机使用" :
                 Controlled() ? "正在接管或维护" :
@@ -283,7 +284,7 @@ internal sealed class WorkQueue
             {
                 var blockers = job.PriorTurn == "" ? busy : busy.Where(active => !PausedParent(active, job)).ToList();
                 string? reason = store.Read(s => s.Reserved) ? "已留给本机使用" :
-                    store.Find(job.Owner)?.Grant.Jobs != true ? "配对或接单权限已撤销" :
+                    !Authorized(job.Owner) || store.Find(job.Owner)?.Grant.Jobs != true ? "配对或接单权限已撤销" :
                     Controlled() ? "正在接管或维护" :
                     blockers.Any(j => j.Request.Exclusive) ? ExclusiveReason :
                     job.Thread != "" && blockers.Any(j => j.Thread == job.Thread) ? SameThreadReason :

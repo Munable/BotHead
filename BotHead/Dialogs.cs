@@ -349,12 +349,16 @@ internal static class Dialogs
             bool actionable = own && online && (peer == null || rights?.Jobs == true);
             prompts.Update(online, rights?.Jobs == true);
             var blocker = WorkHistory.WaitingFor(j, records);
-            string mark = j.Id + j.State + j.Updated + online + rights + blocker?.Id + blocker?.Updated;
+            var sent=peer!=null && studio.Hub!=null ? studio.Store.Read(s=>s.Sent.GetValueOrDefault(j.Id)) : null;
+            var receipt=sent?.Snapshot!=null && sent.Peer==peer?.Id ? studio.Hub!.ReadDelegation(sent) : null;
+            bool pending=receipt?.State=="checking" && !j.Terminal;
+            string mark = j.Id + j.State + j.Updated + online + rights + blocker?.Id + blocker?.Updated + pending;
             if (mark != previous)
                 time = Text("", 13, "Sub", false, true);
-            time.Text = (online ? "" : "离线快照    ·    ") + WorkHistory.Elapsed(j, online, peer == null ? 0 : studio.Remote.GetValueOrDefault(peer.Id)?.At ?? 0) +
+            time.Text = (pending ? receipt!.Label + "    ·    " : online ? "" : "离线快照    ·    ") + WorkHistory.Elapsed(j, online && !pending, peer == null ? 0 : studio.Remote.GetValueOrDefault(peer.Id)?.At ?? 0) +
                 "    ·    最近事件 " + When(j.Updated);
-            time.Foreground = Brush(online ? "Sub" : "Amber");
+            if(receipt?.ConfirmedAt is long at)time.Text+="    ·    执行端确认 "+When(at);
+            time.Foreground = Brush(online && !pending ? "Sub" : "Amber");
             if (mark == previous)
                 return;
             previous = mark;
@@ -367,7 +371,7 @@ internal static class Dialogs
             content.Children.Clear();
             actions.Children.Clear();
             var displayed = checkedRound?.Displayed(j) ?? j;
-            var state = Text(WorkHistory.Badge(displayed, online), 17, !online && !j.Terminal ? "Amber" : Tone(displayed), true);
+            var state = Text(pending ? receipt!.Label : WorkHistory.Badge(displayed, online), 17, pending || !online && !j.Terminal ? "Amber" : Tone(displayed), true);
             var statusHeading = Docked(state.DockAt(Dock.Left));
             statusHeading.LastChildFill = false;
             bool canCheck = JobEvidence.Read(j).TurnConfirmed;
@@ -410,7 +414,7 @@ internal static class Dialogs
                     "向执行机查询这一轮的最新记录，不会再次派活";
                 statusHeading.Children.Add(lookup.DockAt(Dock.Right));
             }
-            var reason = Text(j.Reason, 14, j.State is "unknown" or "hold" or "waiting" || j.Interaction != "" ? "Amber" : "Ink", false, true);
+            var reason = Text(pending ? receipt!.Note : j.Reason, 14, pending || j.State is "unknown" or "hold" or "waiting" || j.Interaction != "" ? "Amber" : "Ink", false, true);
             var status = Box(Stack(statusHeading,
                 ProgressStrip.For(displayed).Space(0, 14), Rule().Space(0, 12, 0, 9), reason, time.Space(0, 4)), 16, "Tile");
             content.Children.Add(status);

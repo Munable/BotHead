@@ -30,6 +30,130 @@ internal static partial class Tests
     }
     static async Task Main(string[] args)
     {
+        if(args is ["--private-kit",var build,var zip])
+        {
+            string exe=Path.GetFullPath(build),target=Path.GetFullPath(zip);
+            Require(Path.GetFileName(exe)=="BotHead.exe" && File.Exists(exe) &&
+                System.Diagnostics.FileVersionInfo.GetVersionInfo(exe).ProductVersion==Util.Version &&
+                Path.GetExtension(target)==".zip" && !StudioFolder.Inside(target,Path.GetDirectoryName(exe)!),
+                "请使用同版本的发行程序，指定一个独立的私密目录。");
+            using var file=File.OpenRead(exe);
+            var digest=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(file));
+            Require((digest+"  BotHead.exe").Equals(File.ReadAllText(exe+".sha256").Trim(),StringComparison.OrdinalIgnoreCase),
+                "程序校验失败。");
+            PersonalInstall.NewOwner(target,exe);
+            Console.WriteLine("已生成一份个人安装包，请勿转发。");
+            return;
+        }
+        if(args is ["--station-discovery",var discovery])
+        {
+            await StationDiscovery(Path.GetFullPath(discovery));
+            return;
+        }
+        if(args is ["--join-ui",var part,var captures,var lanPort,var counterpart])
+        {
+            JoinUi(part,Path.GetFullPath(captures),int.Parse(lanPort),counterpart);
+            return;
+        }
+        if(args is ["--submission-approval"])
+        {
+            await SubmissionApprovalCases();
+            return;
+        }
+        if(args is ["--workflow-host"])
+        {
+            await WorkflowHost();
+            return;
+        }
+        if(args is ["--my-connections",var preview])
+        {
+            StudioUiCases(Path.GetFullPath(preview),true);
+            return;
+        }
+        if(args is ["--connections",var connectionsOutput])
+        {
+            await ConnectionCases(Path.GetFullPath(connectionsOutput));
+            return;
+        }
+        if(args is ["--connection-summary"])
+        {
+            var b=ResourceVault.Local().Read();
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new{
+                b.Sequence,b.UltraHidden,custom=b.Added.Count,room=b.Folder!=null,active=b.Work.Count(x=>x.Active),
+                slots=b.Slots.Count(s=>s.Alive),scheduled=b.AutoRead.Count,
+                stock=ResourceBook.Stock.Where(x=>b.Enabled(x)).Select(s=>new{s.Key,workflow=b.Workflow(s),linked=b.Connections.ContainsKey(s.Key),
+                    last=b.Connections.GetValueOrDefault(s.Key)?.CheckedAt,issue=b.Connections.GetValueOrDefault(s.Key)?.Issue,
+                    matched=b.Connections.GetValueOrDefault(s.Key)?.AccountKey!=null})}));
+            return;
+        }
+        if(args is ["--station-mcp",var mcpRoot])
+        {
+            await StationMcp(Path.GetFullPath(mcpRoot));
+            return;
+        }
+        if(args is ["--station-processes",var processRoot])
+        {
+            await StationProcesses(Path.GetFullPath(processRoot));
+            return;
+        }
+        if(args is ["--station-loopback-worker",var workerKey,var workerPort] && StationFiles.ValidHash(workerKey)
+            && int.TryParse(workerPort,out int testPort) && testPort is >=1024 and <=65535)
+        {
+            await StationLoopbackWorker(workerKey,testPort);
+            return;
+        }
+        if(args is ["--station-routing",var routingRoot])
+        {
+            await StationRouting(Path.GetFullPath(routingRoot));
+            return;
+        }
+        if(args is ["--station-recovery",var stationRoot])
+        {
+            await StationRecovery(Path.GetFullPath(stationRoot));
+            return;
+        }
+        if(args is ["--station-process",var input,var processOutput])
+        {
+            // A test-only approved file processor. No command or script is accepted.
+            var bytes=await File.ReadAllBytesAsync(input);
+            if(bytes[0]==0)await Task.Delay(18000);
+            await using var dest=new FileStream(processOutput,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            await dest.WriteAsync(bytes);
+            return;
+        }
+        if(args is ["--station-render",var renderShots])
+        {
+            if(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BOTHEAD_TEST_BLENDER")))
+                Console.WriteLine("SKIP station render, set BOTHEAD_TEST_BLENDER to include it.");
+            else StationUiCases(Path.GetFullPath(renderShots),render:true);
+            return;
+        }
+        if(args is ["--station-journey",var journeyShots])
+        {
+            StationUiCases(Path.GetFullPath(journeyShots),true);
+            return;
+        }
+        if(args is ["--station-copy-fixture",var source,var result])
+        {
+            // Only used by the isolated UI journey. Keep the actual child
+            // process alive until the host is disconnected and reconnected.
+            var data=await File.ReadAllBytesAsync(source);
+            if(data[0]==0)await Until(()=>File.Exists(result+".ready"),85000);
+            if(data[0]==2){Environment.ExitCode=7;return;}
+            await using var testOutput=new FileStream(result,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+            await testOutput.WriteAsync(data);
+            return;
+        }
+        if(args is ["--station-ui",var stationShots])
+        {
+            StationUiCases(Path.GetFullPath(stationShots));
+            return;
+        }
+        if(args is ["--station",var stationPath])
+        {
+            await StationCases(Path.GetFullPath(stationPath));
+            return;
+        }
         if (args is ["--studio"])
         {
             await StudioCases();
@@ -67,9 +191,9 @@ internal static partial class Tests
             System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             args = remainder;
         }
-        if (args is ["--mcp-probe-fixture", var isolatedPipe] && System.Text.RegularExpressions.Regex.IsMatch(isolatedPipe, @"^BotHead\.test\.[0-9a-fA-F]{32}\z"))
+        if (args is ["--mcp-probe-fixture" or "--mcp-full-fixture", var isolatedPipe] && System.Text.RegularExpressions.Regex.IsMatch(isolatedPipe, @"^BotHead\.test\.[0-9a-fA-F]{32}\z"))
         {
-            await Bridge.Mcp(isolatedPipe);
+            await Bridge.Mcp(isolatedPipe,full:args[0]=="--mcp-full-fixture");
             return;
         }
         if (args is ["--window-clock", var clockName, var clockSeconds, var clockDir])

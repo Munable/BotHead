@@ -17,7 +17,12 @@ internal static partial class Tests
             s.Friends[noView.Id] = noView;
             s.Jobs[job.Id] = job;
         });
-        Check(studio.GrantFor(friend.Id) == friend.Grant, "正常状态沿用配对时的独立授权");
+        var hub=studio.Hub!;
+        Check(studio.GrantFor(friend.Id)==new Access(),"固定主机拒绝旧配对反向接单和控屏");
+        hub.Configure(hub.Plan with {Controller=friend.Id});
+        Check(studio.GrantFor(friend.Id)==new Access(),"指定主机后仍需单独开放原生 AI 和桌面");
+        hub.Permissions(friend,friend.Grant);
+        Check(studio.GrantFor(friend.Id) == friend.Grant, "仅指定主机取得明确授予的权限");
         var continuation = WorkHistory.Followup(job.Id);
         Check(continuation.Contains(job.Id) && !continuation.Contains(friend.Name) && !continuation.Contains(job.Request.Goal) &&
             !continuation.Contains(job.Root), "续作提示指定原任务，不复制电脑名、目标、目录或原会话");
@@ -35,12 +40,12 @@ internal static partial class Tests
         Check(new Store(path).Read(s => s.SharingPaused && s.Friends["test"].Grant.View), "隐私开关跨进程保留，原授权不变");
         studio.PauseSharing(false);
         var restored = studio.Status(friend.Id);
-        Check(restored.Allowed == friend.Grant && studio.GrantFor(noView.Id) == noView.Grant && restored.ViewRevision > state.ViewRevision, "恢复只按原权限，旧画面版本作废");
-        Check(restored.Jobs.Single().Request.Goal == job.Request.Goal && studio.Status(noView.Id).Jobs.Single().Request.Goal == "", "目标仅向发起端返回");
+        Check(restored.Allowed == friend.Grant && studio.GrantFor(noView.Id) == new Access() && restored.ViewRevision > state.ViewRevision, "恢复只按原权限，旧画面版本作废");
+        Check(restored.Jobs.Single().Request.Goal == job.Request.Goal && studio.Status(noView.Id).Jobs.Length==0, "目标仅向发起端返回");
         studio.Store.Change(s => s.Friends[friend.Id] = friend with { Grant = new() });
-        var summary = studio.Status(friend.Id).Jobs.Single();
-        Check(summary.Request.Goal == "" && summary.Root == "" && summary.Request.Key == "" && summary.Owner == "", "收回接单后不再发送目标、请求号和执行目录");
-        Check(summary.Reason == job.Label && summary.CompletedTools == null && summary.ToolIssues == null && !Obj(summary).ToJsonString().Contains("private"),
-            "状态摘要去除可能含路径的错误和其他发起方的工具详情");
+        var summary = studio.Status(friend.Id);
+        Check(summary.Jobs.Length==0 && summary.Projects.Length==0,"收回接单后不再发送任务和项目清单");
+        Check(!Obj(summary).ToJsonString().Contains("private") && summary.Codex.External.Length==0,
+            "收回接单后隐藏原生线程、工具和错误详情");
     }
 }

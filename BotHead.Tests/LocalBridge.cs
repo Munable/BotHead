@@ -173,11 +173,11 @@ internal static partial class Tests
         Check(old.Latest("codex") is { Current: false } stale && stale.Hint.Contains("重连") &&
             old.Latest("antigravity") is { BridgeVersion: "" } unreported && unreported.Hint.Contains("未上报"),
             "旧工具和未上报版本的调用不能误标为当前版本");
-        var schemas = Bridge.Tools();
+        var schemas = CompactMcp.Tools();
         Check(McpProbe.SameTools(new System.Text.Json.Nodes.JsonArray(schemas.Reverse().ToArray())) &&
-            !McpProbe.SameTools(new System.Text.Json.Nodes.JsonArray(Bridge.Tools().Skip(1).ToArray())),
+            !McpProbe.SameTools(new System.Text.Json.Nodes.JsonArray(CompactMcp.Tools().Skip(1).ToArray())),
             "自检允许工具顺序变化，缺少工具时不能通过");
-        var forged = Bridge.Tools();
+        var forged = CompactMcp.Tools();
         forged[0]["inputSchema"] = new System.Text.Json.Nodes.JsonObject();
         Check(!McpProbe.SameTools(new System.Text.Json.Nodes.JsonArray(forged)) &&
             !McpProbe.IsLocal(Obj(new
@@ -188,16 +188,21 @@ internal static partial class Tests
                     build = Util.Version,
                     observedAt = Now
                 },
-                peers = Array.Empty<string>()
+                targets = Array.Empty<string>()
             })),
             "同名工具的参数定义改变或返回其他电脑时拒绝确认");
         var before = studio.Dialogue.Latest("codex");
         var helper = typeof(Tests).Assembly.Location;
         var cli = Path.GetFileNameWithoutExtension(Exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase);
         var check = await McpProbe.Inspect(() => Clients.Child(Exe, root, cli ? [helper, "--mcp-probe-fixture", tag] : ["--mcp-probe-fixture", tag]));
-        Check(check.Ok && check.Message.Contains("7 项") && studio.Dialogue.Latest("codex") == before &&
-            studio.Dialogue.Latest("other") is { Action: "查询状态", Returned: true },
+        Check(check.Ok && check.Message.Contains($"{CompactMcp.Tools().Length} 项") && studio.Dialogue.Latest("codex") == before &&
+            studio.Dialogue.Latest("other") is { Action: "查询执行端", Returned: true },
             "本机 stdio 自检通过独立 MCP 进程和私有命名管道读取状态，不替原生对话背书 · " + check.Message);
+        var full = await McpProbe.Inspect(() => Clients.Child(Exe,root,
+            cli ? [helper,"--mcp-full-fixture",tag] : ["--mcp-full-fixture",tag]),full:true);
+        Check(full.Ok && full.Message.Contains($"{Station.Tools().Length} 项") &&
+            !McpProbe.SameTools(new System.Text.Json.Nodes.JsonArray(CompactMcp.Tools()),full:true),
+            "完整模式自检按原清单核对，不能误认精简入口 · " + full.Message);
         await cts.CancelAsync();
         try
         {

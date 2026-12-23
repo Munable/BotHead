@@ -91,7 +91,11 @@ internal sealed partial class Dashboard : Window
             rail.Children.Add(b.Space(0, 5));
             nav.Add(b);
         }
-        void OpenResources() => ResourceWindow.Present(this, new ResourceVault(host.Store.Root));
+        void OpenResources()
+        {
+            if (host.Hub!=null && Application.Current is DesktopApp app) app.Workbench();
+            else ResourceWindow.Present(this, new ResourceVault(host.Store.Root));
+        }
         var resources = RailAction("资源", "\uE968", "工作室资源    Ctrl+5", OpenResources);
         rail.Children.Insert(1, resources.Space(0, 5));
         watchButton = Btn("专注看屏", () => SetWatch(true), "Quiet").WithIcon("\uE740", "Sub", 15);
@@ -1112,6 +1116,14 @@ internal sealed partial class Dashboard : Window
         var edit = Btn("修改权限", () =>
         {
             w.Close();
+            if(host.Hub is {} hub)
+            {
+                Require(hub.IsController(p.Id),"请在执行端的设置中指定主机，再为它开放原生 AI 和桌面。");
+                var rights=Dialogs.Confirm(this,new(p.Name,p.MachineName,p.Address,"",p.Id),hub.Effective(p.Id,p.Grant));
+                if(rights!=null)hub.Permissions(p,rights);
+                Refresh();
+                return;
+            }
             var a = Dialogs.Confirm(this, new(p.Name, p.MachineName, p.Address, "", p.Id), p.Grant);
             if (a != null)
             {
@@ -1170,7 +1182,7 @@ internal sealed partial class Dashboard : Window
         UpdatePeer();
         var timer = Timer(1100, UpdatePeer);
         w.Content = Scroll(Stack(Text(p.Name, 21, "Ink", true), Text(p.Address + "   ·   " + p.Id[..12], 13, "Sub"),
-            Text("本机授予对方", 14, "Ink", true).Space(0, 16), Text(Rights(p.Grant), 13, "Sub"),
+            Text("本机授予对方", 14, "Ink", true).Space(0, 16), Text(Rights(host.Hub?.Effective(p.Id,p.Grant)??p.Grant), 13, "Sub"),
             Text("对方授予本机", 14, "Ink", true).Space(0, 16), access,
             Docked(inspect.DockAt(Dock.Right), Text("可用项目键", 14, "Ink", true)).Space(0, 16), projects.Space(0, 3),
             Row(edit, forget.Space(10)).Space(0, 16), Box(service.Body).Space(0, 20)).Space(24, 22, 24, 22));

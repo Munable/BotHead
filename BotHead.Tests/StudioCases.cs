@@ -219,8 +219,16 @@ internal static partial class Tests
                     "saving a file publishes through the background worker");
                 File.WriteAllText(receive,"changed on B");
                 rb.Run("push",only:"saved.txt");
-                await Until(()=>File.ReadAllText(watch)=="changed on B",16000);
-                Check(File.ReadAllText(watch)=="changed on B","background worker notices another computer's revision");
+                // The watcher can be replacing the file at the instant of a poll.
+                // Retry only transient sharing/lock violations, within the same deadline.
+                string? revision=null;
+                await Until(()=>
+                {
+                    try { revision=File.ReadAllText(watch); }
+                    catch(IOException e) when ((e.HResult & 0xffff) is 32 or 33) { return false; }
+                    return revision=="changed on B";
+                },16000);
+                Check(revision=="changed on B","background worker notices another computer's revision");
                 l.Change(x=>x.Folder=a);
             }
             Console.WriteLine("Studio: " + count + " checks.");

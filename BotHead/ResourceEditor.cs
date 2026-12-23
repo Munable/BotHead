@@ -155,8 +155,9 @@ internal sealed partial class ResourceWindow
             bool next = conceal.IsChecked == true;
             if(next != book.UltraHidden || tier != book.Tier)
             {
-                string why = tier != book.Tier ? "更换套餐会清空这些服务的旧余额，所有服务恢复关闭。" :
-                    "待确认的申请会失效。恢复订阅时仍需逐项开启。已打开的网站需要自行检查。";
+                string why = next ? "本机将停用整个订阅，保留记住的账号。恢复订阅后仍需逐项启用。已打开的网站不会关闭。" :
+                    hide ? "恢复显示后，按需启用各项资源。" :
+                    "已接入的账号和实查结果不变。其余套餐项目会清空旧余额并关闭。";
                 if(!Confirm("更新套餐",why)) return;
                 Edit(b=>b.SetPlan(tier,next));
             }
@@ -192,7 +193,7 @@ internal sealed partial class ResourceWindow
         local.Unchecked+=(_,_)=>website.IsEnabled=true;
         var save = Small("添加", () =>
         {
-            Edit(b=>b.Add(title.Text,key,local.IsChecked==true,details.Text,local.IsChecked==true?null:website.Text));
+            Edit(b=>b.AddForWorkflow(title.Text,key,local.IsChecked==true,details.Text,local.IsChecked==true?null:website.Text));
             w.Close();
             left.Dispatcher.BeginInvoke(()=>left.ScrollToEnd());
         },"Positive");
@@ -200,7 +201,7 @@ internal sealed partial class ResourceWindow
         var controls = Row(Small("取消",w.Close),save.Space(10));
         controls.HorizontalAlignment = HorizontalAlignment.Right;
         var body = Stack(Text("添加自己的资源",20,"Ink",true),
-            Hint("添加后默认关闭。请勿填写登录链接、密钥或密码。"),
+            Hint("添加即允许本机工作流按用途使用现有额度。请勿填写登录链接、密钥或密码。"),
             Text("资源名称",14,"Ink",true).Space(0,19),title.Space(0,6),
             Text("网页地址（选填）",14,"Ink",true).Space(0,14),website.Space(0,6),
             Hint("填公开的 HTTPS 网址即可在默认浏览器打开。"),
@@ -261,7 +262,7 @@ internal sealed partial class ResourceWindow
                 Stack(Text(title,15,"Ink",true),Hint(how))).Space(0,19));
         Step("1","先练习一次","点右侧「试用演示」，申请一份配乐任务，接手、填写结果再确认完成。练习不会开通真实资源。");
         Step("2","决定 AI 能看见什么","只打开愿意给 AI 用的资源。点名称设置优先顺序或标记占用。在线服务的剩余额度需单独核对。");
-        Step("3","在自己的对话里用","右侧挑个任务，看看推荐。点「连接对话」，复制问法试试。正式申请会出现在任务区，使用前仍需由你确认。");
+        Step("3","在自己的对话里用","允许的工作流可按用途直接使用资源。手工申请会出现在任务区，留给你处理。");
         body.Children.Add(Rule().Space(0,20));
         body.Children.Add(Hint("准备好后点「连接对话」。开关管的是 BotHead 提供的入口，无法清除原对话记忆，也不会更改其他插件的权限。"));
         Sheet("怎么用",body);

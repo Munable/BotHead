@@ -35,6 +35,8 @@ internal sealed partial class Studio
                 return new("blocked", "这台电脑已留给本机使用");
             if (ServiceBusy || Service.Busy)
                 return new("blocked", "正在维护，暂时不能接管");
+            if (Hub?.Journal.All().Any(x=>x.Occupies && x.Lane=="exclusive")==true)
+                return new("blocked", "独占操作尚未结束，暂时只可观看");
             if (Control.Busy)
                 return new("blocked", "当前由 " + Control.Owner + " 操作");
             var job = Store.Read(s => s.Jobs.Values.FirstOrDefault(j => j.Busy && j.Request.Exclusive));

@@ -6,6 +6,7 @@ internal sealed class PairWindow
 {
     readonly Func<long> read;
     readonly long start;
+    internal long Duration { get; init; }=180000;
     internal PairWindow(Func<long>? clock = null)
     {
         read = clock ?? (() => Environment.TickCount64);
@@ -16,7 +17,7 @@ internal sealed class PairWindow
         get
         {
             long elapsed = read() - start;
-            return elapsed is >= 0 and < 180000 ? 180000 - elapsed : 0;
+            return elapsed>=0 && elapsed<Duration ? Duration - elapsed : 0;
         }
     }
     internal static string Time(long left)
@@ -39,14 +40,14 @@ internal sealed partial class Network
     {
         lock (pairGate)
         {
-            Require(!Sleeping, "请等电脑恢复后再配对");
+            Require(Resources==null && !Sleeping, "请等电脑恢复后再配对");
             return invite = new();
         }
     }
     public void PairMode(bool open)
     {
         lock (pairGate)
-            invite = open && !Sleeping ? new() : null;
+            invite = open && Resources==null && !Sleeping ? new() : null;
     }
     internal void ClosePairing(PairWindow window)
     {

@@ -1,6 +1,6 @@
 # Components and notices
 
-BotHead's own code is released under the [MIT license](LICENSE). Included dependencies retain their own terms. The package graph is in [packages.lock.json](BotHead/packages.lock.json). BotHead is an independent project.
+BotHead's own code is released under the [MIT license](LICENSE). Included dependencies retain their own terms. The source archive includes the dependency graph in `BotHead/packages.lock.json`. BotHead is an independent project.
 
 | Included in the Windows application | Upstream and notices |
 |---|---|
@@ -15,5 +15,6 @@ BotHead's own code is released under the [MIT license](LICENSE). Included depend
 Optional installations use [Setup.ps1](adapters/Setup.ps1). The Windows ZIP provides installer instructions and dependency manifests. Third-party executables for these integrations are acquired separately. Each tool has its own license, updates, login requirements and service terms.
 
 - [Google Colab CLI](https://github.com/googlecolab/google-colab-cli), [uv](https://github.com/astral-sh/uv), [Python](https://www.python.org/). See the [pinned Python packages](adapters/colab/requirements.txt).
+- [Blender](https://www.blender.org/) is selected by the user on the execution computer. It is not bundled with BotHead.
 - [FFmpeg](https://ffmpeg.org/) and ffprobe can use an existing installation or a separately obtained [Windows essentials build](https://www.gyan.dev/ffmpeg/builds/). See the downloaded build's license.
 - [Codex](https://github.com/openai/codex) and [Antigravity](https://antigravity.google/) are external clients. Use your own installations and accounts.
