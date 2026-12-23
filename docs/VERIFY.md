@@ -1,8 +1,29 @@
-# BotHead 0.9.7 验证记录
+# BotHead 0.9.7 · Test results / 验证记录
 
-2026 年 12 月 23 日 · Windows x64 · 开发预览版
+**Windows x64 · Public preview · 2026-12-23**
 
-本轮用隔离的主机与资源进程验证程序、MCP、恢复和界面。Blender 实际执行，模型回复和云服务读数来自固定样例。两台物理电脑的 OptiX 记录在文末单列，属于 0.9.6。没有更新日常使用的电脑、改动现有对话、调低客户端权限或产生云端消费。
+## What we verified
+
+| Test | Result |
+| --- | --- |
+| Two physical PCs | An RTX 4070 host submitted a Blender job through the six-tool MCP server. Cycles ran on an RTX 4060 using OptiX. The host received six 360 × 640 PNGs. All six SHA-256 hashes matched the files on the rendering PC. |
+| Live service checks | The host verified the existing Flow plan and credits, Colab balance and instance count, and Google Drive account. No images were generated in Flow, no cloud runtime was started and no Drive files were opened. |
+| Local tests | 1,420 checks across 14 suites. A separate eight-chat simulation used scripted model replies and sample cloud data. Blender performed the actual CPU render. |
+
+The two-PC test used one GPU for one job. It does not measure distributed rendering speed or guarantee access to future cloud sessions. The public Windows ZIP was downloaded after publication and its executable matched both installations.
+
+[English setup guide](EN.md) · [Release and checksums](https://github.com/Munable/BotHead/releases/tag/v0.9.7)
+
+## 0.9.7 正式安装后的双机验收
+
+两台 Windows 电脑都升级到 0.9.7 后，RTX 4070 作为唯一主机，保留主机保护。RTX 4060 作为资源电脑，远程控制软件保持运行。
+
+- 通过主机的新版 MCP 提交一次工作。资源电脑用 Blender Cycles OptiX 渲染，NVIDIA 采样确认该 Blender 进程在使用显卡。
+- 主机取回 6 张 360 × 640 PNG，合计 1,830,324 字节。逐一比对两端的文件名、大小和 SHA-256，全部匹配。另一条 MCP 连接凭原请求编号查到了同一笔结果。
+- 通过原生入口核对 Flow Ultra 套餐和点数、Colab 余额和实例数，以及 Google 云盘账号。三项均允许按原工作流使用。只读核对没有生成内容、启动云实例或打开云盘文件。
+- 升级前的 MCP 客户端进程保持运行。另用旧版客户端验证了切换后的历史记录读取。公开发布后重新下载两份压缩包和校验文件，公开版程序与两台电脑上的程序摘要一致。
+
+以下是独立测试环境中的回归记录。文末另列 0.9.6 的早期物理双机测试。
 
 ## 对话中断以后还能找到原工作吗
 
@@ -68,6 +89,6 @@
 
 第一轮主机界面当时读到 4070 的 GPU 占用为 99%，4060 为 0%。这次渲染实际在 4060 上执行。第二轮确认主机没有 TCP 监听，发现与连接仍然成功，资源端正常接收连接。耗时包含本次工作传输、执行、取回和校验，不含安装和发现。这是一个小场景的实测，无法代表所有场景的渲染速度。
 
-**测试范围**　使用与本版相同的应用代码、真实 WPF 控件、局域网通信、程序执行和文件传输。安装测试将文件、Windows 用户保护的凭据和快捷方式写入隔离目录，使用测试程序集作为安装源。窗口放在屏幕外，客户端注册检查使用替身。未覆盖生产目录、真实开始菜单、登录重启、系统网络弹窗或在线账号。正式安装与在用线程保持原状。
+**测试范围**　这组早期测试使用 0.9.6 的应用代码、真实 WPF 控件、局域网通信、程序执行和文件传输。安装测试将文件、Windows 用户保护的凭据和快捷方式写入隔离目录，使用测试程序集作为安装源。窗口放在屏幕外，客户端注册检查使用替身。未覆盖生产目录、真实开始菜单、登录重启、系统网络弹窗或在线账号。正式安装与在用线程保持原状。
 
 [构建与复测](BUILD.md) · [安装与更新](START.md) · [权限与数据范围](../SECURITY.md)

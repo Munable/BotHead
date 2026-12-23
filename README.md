@@ -1,37 +1,58 @@
-# BotHead · 机器脑壳
+![BotHead — one host, your other PCs and cloud services](docs/images/bothead.png)
 
-**在一台电脑上和 AI 对话，让自己的其他电脑处理重活。** 局域网里的程序、硬件占用和已经添加的云服务，在主机上放在一起看。
+<p align="center">
+  <strong>Keep working on one PC while another renders.</strong><br>
+  在主机上继续和 AI 对话，让另一台电脑渲染。
+</p>
 
-Windows x64 · 0.9.7 开发预览版 · 中文界面 · MIT
+<p align="center">
+  <a href="https://github.com/Munable/BotHead/releases/download/v0.9.7/BotHead-0.9.7-win-x64.zip"><strong>Download for Windows x64</strong></a>
+  &nbsp; · &nbsp; <a href="docs/EN.md">Quick start</a>
+  &nbsp; · &nbsp; <a href="https://github.com/Munable/BotHead/releases/tag/v0.9.7">Release notes</a>
+  &nbsp; · &nbsp; <a href="#中文">中文</a>
+</p>
 
-[开始使用](docs/START.md) · [一次短片工作流](docs/EXPERIENCE.md) · [资源状态](docs/RESOURCES.md) · [MCP 与 Token](docs/MCP.md) · [故障恢复](docs/RECOVERY.md) · [构建](docs/BUILD.md) · [English](docs/EN.md)
+**v0.9.7 · Public preview · Chinese interface · [MIT](LICENSE)**
 
-![主机上的电脑、程序和云服务，示例数据](docs/images/resources.png)
+BotHead lets you use your other Windows PCs and check cloud services from Codex or Antigravity. Connect one MCP server on your main PC. Your other PCs only need BotHead and the programs you want to share.
 
-## 从哪里开始
+> Render the first three frames of `shot.blend` on a free remote GPU and bring the PNGs back here.
 
-本页对应 `main` 的 0.9.7 源码。请先核对[公开下载页](https://github.com/Munable/BotHead/releases)的版本。0.8.x 的界面和连接方式不同。可以[从源码构建](docs/BUILD.md)当前版本。预览版未签名，请核对来源和校验文件。
+BotHead sends the selected files, tracks the render and verifies each frame on return. You can close the chat and find the results later in **使用记录** (History).
 
-1. 把通用 Windows 包完整解压到常用电脑的固定目录，打开 `BotHead.exe`，点一次「设为主机」。
-2. 在「设置 → 保存个人安装包」导出一份 ZIP，在其他自己的电脑上解压并安装。保持托盘运行，同一私有局域网内自动发现。已有同一份个人安装包的全新电脑也可先安装，再选一台主机。
-3. 在主机「我的资源」找到一台有 Blender 的电脑，点「运行」，选择可信的打包场景和帧范围。在「使用记录」中打开核对过的结果。
+## Try it on two PCs
 
-**个人安装包含有私密凭据，只在自己的电脑间传递。** 公开通用包不携带这份身份。同一 Wi-Fi 上的陌生设备无法直接使用你的电脑。已装过旧版请先看[更新说明](docs/START.md#已有安装)。
+1. **Choose a host.** [Verify the unsigned ZIP](docs/EN.md#verify-the-download), extract it, open `BotHead.exe` and click **设为主机**.
+2. **Connect your other PC.** Choose **设置 → 保存个人安装包** on the host. Install that private copy on your other PC. The PCs discover each other on the same private network.
+3. **Try a render.** Open **我的资源** (My resources), click **运行** beside the other PC and choose a trusted, packed Blender scene.
 
-## 在原来的对话里使用
+Keep both tray apps running. **Never share the private installer publicly.** It contains device credentials.
 
-在主机的 Codex 或 Antigravity 中保留一个 `bothead --mcp`。资源电脑无需安装 AI 客户端。可以这样开始。
+## What works today
 
-> 看一下有哪些资源能用。这次只查状态。
+- **Local network** — Check CPU, GPU and memory use. Run Blender, FFmpeg or file checks. Automatic selection only uses remote PCs.
+- **Cloud services** — Check Flow, Colab and Google Drive through your existing browser, CLI or connector. If a service doesn’t report usage, BotHead displays “unknown”.
+- **Recovery** — Each job runs on one PC. After a disconnect, the host checks that same PC before continuing. There’s no automatic host failover.
 
-> 用项目里的 shot.blend 试渲前 3 帧，使用空闲的远端显卡。把结果带回这个项目。
+[**Tested on two PCs**](docs/VERIFY.md) · An RTX 4070 host submitted a Blender job over MCP. An RTX 4060 rendered six frames with OptiX. All six came back with matching hashes. Cloud checks were read-only.
 
-主机跟踪传输、执行和取回。可以关掉对话，另一条对话也能查到原记录。自动选机只用远端，设备忙时说明原因，断线时等原设备核对。不会自动转到主机或付费云端。
+<details>
+<summary>See the host dashboard · 查看主机界面</summary>
 
-需要 Flow、Colab 或 Google 云盘时，在主机对话里[添加服务](docs/CONNECTIONS.md)。AI 仍用原浏览器、命令行或连接器做事，BotHead 提供已核对的使用方式、权限和最近读数。看不到实时占用时显示未知。普通聊天无需调用 BotHead，模型无需汇报进度。
+![The host dashboard with sample device and service readings](docs/images/resources.png)
 
-## 使用范围
+</details>
 
-资源电脑只开放选定的程序操作和硬件读数，可以随时暂停新工作。标准入口不接管远端对话、键鼠、屏幕或命令行。主机工作记录和服务偏好由本机接入的对话共享。只在自己信任的机器、客户端和项目上使用。
+## 中文
 
-[权限与本地数据](SECURITY.md) · [版本验证记录](docs/VERIFY.md) · [第三方许可](THIRD_PARTY.md) · [MIT 许可](LICENSE)
+**机器脑壳 · 0.9.7 公开体验版 · Windows x64 · 中文界面**
+
+在常用电脑的 Codex 或 Antigravity 里查看其他电脑的负载、调用 Blender 和 FFmpeg，或核对云服务。只在主机连接一个 MCP，其他电脑无需安装 AI 客户端。
+
+1. [下载通用版和校验文件](https://github.com/Munable/BotHead/releases/tag/v0.9.7)。当前程序未签名，核对后完整解压，打开 `BotHead.exe`，点「设为主机」。
+2. 在「设置 → 保存个人安装包」导出副本，装到自己的其他电脑。保持托盘运行，同一私有局域网内会自动发现。**个人安装包含私密凭据，切勿公开。**
+3. 在「我的资源」里点「运行」，或在主机对话里说「用空闲的远端显卡试渲前三帧，把结果带回项目」。
+
+**当前实测**　4070 主机提交，4060 用 OptiX 渲染，6 帧全部取回并通过校验。Flow、Colab 和 Google 云盘已通过只读核对。每项工作由一台电脑执行，断线后等待原设备恢复，主机不会自动切换。
+
+[开始使用](docs/START.md) · [短片示例](docs/EXPERIENCE.md) · [云端接入](docs/CONNECTIONS.md) · [MCP](docs/MCP.md) · [故障恢复](docs/RECOVERY.md) · [安全](SECURITY.md) · [构建](docs/BUILD.md) · [第三方许可](THIRD_PARTY.md)

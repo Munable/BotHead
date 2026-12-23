@@ -15,7 +15,7 @@ try {
 
     $docs=@('README.md','LICENSE','SECURITY.md','THIRD_PARTY.md',
         'docs/START.md','docs/BUILD.md','docs/EN.md','docs/VERIFY.md','docs/RESOURCES.md','docs/CONNECTIONS.md','docs/MCP.md','docs/RECOVERY.md',
-        'docs/images/overview.png','docs/images/resources.png','docs/images/worker.png','docs/images/install.png',
+        'docs/images/bothead.png','docs/images/overview.png','docs/images/resources.png','docs/images/worker.png','docs/images/install.png',
         'docs/images/welcome.png','docs/images/workflow.png','docs/images/trial.png','docs/EXPERIENCE.md',
         'docs/images/running.png',
         'docs/images/disconnected.png','docs/images/results.png','docs/images/frames.png',
