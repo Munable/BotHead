@@ -164,6 +164,32 @@ internal static partial class Tests
             Check(recent["tasks"]!.AsArray().Count==(compact?3:10) && all["tasks"]!.AsArray().Count==10 &&
                 all["tasks"]![0].Str("title")=="校验样例 9" && (!compact || all["tasks"]!.AsArray().All(t=>t!["outputFolder"]==null)),
                 "default recent list and ten real receipts, newest first");
+            if(Util.Version=="0.9.7")
+            {
+                async Task<JsonObject> FromOldClient(string operation,object data,string version="0.9.4")
+                {
+                    using var link=new System.IO.Pipes.NamedPipeClientStream(".",pipe,System.IO.Pipes.PipeDirection.InOut,
+                        System.IO.Pipes.PipeOptions.Asynchronous|System.IO.Pipes.PipeOptions.CurrentUserOnly);
+                    await link.ConnectAsync(3000);
+                    using var output=new StreamWriter(link,new System.Text.UTF8Encoding(false),4096,true){AutoFlush=true};
+                    using var input=new StreamReader(link,System.Text.Encoding.UTF8,false,4096,true);
+                    await output.WriteLineAsync(JsonSerializer.Serialize(new {tool="station.mcp",operation,
+                        bridgeVersion=version,mcpSource="codex",args=data},Json));
+                    return JsonNode.Parse((await input.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10)))!)!.AsObject();
+                }
+                var prior=await FromOldClient("task_history",new {limit=3});
+                Check(prior["value"]!["tasks"]!.AsArray().Count==3 &&
+                    prior["value"]!["delegated"]!.AsArray().Count==0 &&
+                    (await FromOldClient("task_status",new {id}))["value"].Str("state")=="done",
+                    "an existing 0.9.4 client can read current program receipts without an AI history");
+                Check((await FromOldClient("task_submit",request))["value"].Str("id")==id && commits==10 &&
+                    (await FromOldClient("task_submit",new {execute=true,command="invalid"})).Str("error")!="" &&
+                    (await FromOldClient("bothead_dispatch",new {execute=true})).Str("error")!="" &&
+                    (await FromOldClient("showStation",new {})).Str("error")!="" &&
+                    (await FromOldClient("task_targets",new {},"0.8.3")).Str("error")!="" &&
+                    (await FromOldClient("task_targets",new {},"0.9.8")).Str("error")!="" && launches==0,
+                    "old protocol preserves validation and deduplication without admitting other operations or versions");
+            }
             var inspect=await Read("inspect","resource_check",new {action="inspect",id="drive"});
             var save=new {action="remember",id="drive",check=inspect.Str("check"),account="fixture@example.org",matches=1,status="ok"};
             var saved=compact?await Call("save","bothead_action",new {tool="resource_connect",args=save,execute=true}):

@@ -52,21 +52,31 @@ internal sealed class Bridge(Studio studio)
             var args = JsonNode.Parse(line!)!.AsObject();
             string tool = args.Str("tool");
             string source = args.Str("mcpSource");
+            bool previous=false;
             if(source!="")
             {
-                // A new MCP client must not silently dispatch work through
-                // a desktop still running the previous multi-host protocol.
-                Require(tool=="station.mcp" && args.Str("bridgeVersion")==Util.Version,
+                // Existing stdio children reconnect to this pipe on every call.
+                // Only the tested 0.9.4 -> 0.9.7 direction shares the resource
+                // protocol. Never forward a legacy desktop or delegation tool.
+                var version=args.Str("bridgeVersion");
+                previous=version=="0.9.4" && Util.Version=="0.9.7" && studio.Hub?.ResourceMode==true;
+                Require(tool=="station.mcp" && (version==Util.Version || previous),
                     "MCP 入口版本不同，请重新打开对应版本的 BotHead 并重连工具。");
                 tool=args.Str("operation");
+                if(previous)Require(StationOperation(tool),"旧对话只能使用当前主机已开放的程序与资源。");
             }
             bool returned = false;
             try
             {
-                result = new
+                var value=await Call(tool, args["args"]?.AsObject() ?? new(), source);
+                if(previous && tool=="task_history")
                 {
-                    value = await Call(tool, args["args"]?.AsObject() ?? new(), source)
-                };
+                    // 0.9.4 concatenates two arrays even for program-only history.
+                    var history=Obj(value);
+                    history["delegated"]=new JsonArray();
+                    value=history;
+                }
+                result = new { value };
                 returned = true;
             }
             finally { studio.Dialogue.Record(source, tool, returned, args.Str("bridgeVersion")); }
@@ -688,7 +698,7 @@ internal sealed class Bridge(Studio studio)
                 if (request.Help != null) return Text(request.Help);
                 (name, args, detail) = (request.Name, request.Args, request.Detail);
             }
-            Require(Station.ResourceTool(name) || name is "task_targets" or "task_submit" or "task_status" or "task_history" or "task_cancel","未声明的工具。");
+            Require(StationOperation(name),"未声明的工具。");
             ToolArguments.Validate(name, args);
             var value = await Send(name, args, testPipe, mcpSource: source);
             ToolArguments.CheckReply(name, args, value);
@@ -696,6 +706,8 @@ internal sealed class Bridge(Studio studio)
         }
         catch (Exception ex) { return new { isError = true, content = new[] { new { type = "text", text = McpError(name,ex) } } }; }
     }
+    static bool StationOperation(string name) => Station.ResourceTool(name) ||
+        name is "task_targets" or "task_submit" or "task_status" or "task_history" or "task_cancel";
     internal static string McpError(string name,Exception error)
     {
         var cause=error.GetBaseException();
